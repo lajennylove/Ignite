@@ -1,6 +1,6 @@
 # Ignite
 
-An admin panel for [Rocket.rs](https://rocket.rs). Ignite builds a back office for a MariaDB or MySQL table: a sign-in page, a dashboard, a profile page, and screens to list, search, sort, create, edit and delete its rows. It renders with [Propel](https://github.com/lajennylove/Propel) views and talks to the database through [Orbit](https://github.com/lajennylove/Orbit), an ORM for Rocket.
+An admin panel for [Rocket.rs](https://rocket.rs). Ignite builds a back office for a table in SQLite, MySQL, MariaDB or PostgreSQL: a sign-in page, a dashboard, a profile page, and screens to list, search, sort, create, edit and delete its rows. It renders with [Propel](https://github.com/lajennylove/Propel) views and talks to the database through [Orbit](https://github.com/lajennylove/Orbit), an ORM for Rocket.
 
 Documentation: [ignite.rocketboost.rs](https://ignite.rocketboost.rs). Changes between releases are in [CHANGELOG.md](CHANGELOG.md). Ignite is released under the [MIT License](LICENSE).
 
@@ -41,7 +41,7 @@ Ignite reads its settings from the environment. When a `.env` file is in the wor
 
 | Variable | Required | What it does |
 | --- | --- | --- |
-| `DATABASE_URL` | Yes | `mysql://user:password@host:port/database`. |
+| `DATABASE_URL` | Yes | `mysql://user:password@host:port/database` for MySQL and MariaDB, `postgres://user:password@host:port/database` for PostgreSQL, or `sqlite://path/to/database.sqlite?mode=rwc` for SQLite. PostgreSQL and SQLite need the `ignite-panel` features `postgres` and `sqlite`. |
 | `IGNITE_SECRET_KEY` | Yes in a release build | Signs the sign-in session and the flash messages. Generate one with `openssl rand -base64 32`. A debug build makes a random key for each run if it is unset, so every restart signs everyone out. A release build refuses to start without a valid key. |
 | `IGNITE_TRUSTED_PROXIES` | No | Comma-separated IP addresses and CIDR ranges of the proxies in front of the app, such as `10.0.0.0/8, 192.0.2.10`. The panel believes their `X-Forwarded-For` and `X-Forwarded-Proto` headers. See below. |
 | `IGNITE_VIEWS_DIR` | No | Debug builds only: reads the panel's views from this directory, so they can be edited without a rebuild. |
@@ -593,9 +593,18 @@ The test suite needs a MariaDB or MySQL database that it may drop and rewrite ta
 DATABASE_URL=mysql://user@localhost/ignite_test cargo test --workspace
 ```
 
+The migrations and the panel itself (`tests/migrations.rs` and `tests/databases.rs`) also run on PostgreSQL and SQLite, with the `postgres` and `sqlite` features and a database for each, and skip with a notice when their variable is not set:
+
+```sh
+DATABASE_URL=mysql://user@localhost/ignite_test \
+IGNITE_TEST_POSTGRES_URL=postgres://user@127.0.0.1:5432/ignite_test \
+IGNITE_TEST_SQLITE_URL='sqlite:///tmp/ignite_test.sqlite?mode=rwc' \
+cargo test --workspace --features ignite-panel/postgres,ignite-panel/sqlite
+```
+
 Continuous integration runs the same checks on every push and pull request. It uses a MariaDB 11.4 service, and runs format, lint, the tests and a release build of the panel. The workflow is in `.github/workflows/ci.yml`. Locally, the suite has run against MariaDB 13.0.2.
 
 ## Requirements
 
 - Rust (stable).
-- MariaDB or MySQL. No MariaDB client library is needed to build.
+- SQLite, MySQL, MariaDB or PostgreSQL. No database client library is needed to build.

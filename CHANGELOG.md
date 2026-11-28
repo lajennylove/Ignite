@@ -4,6 +4,45 @@ All notable changes to Ignite are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Behaviour change:** the admin panel runs on SQLite and PostgreSQL as well as MySQL and
+  MariaDB, as Laravel runs one app on each (https://laravel.com/docs/12.x/database). Until now
+  the panel was supported on MySQL and MariaDB only: its runtime queries (role grants, the
+  sign-in throttle, sign-in on PostgreSQL, reset links and pictures on PostgreSQL) failed on the
+  other databases, so the panel could not be used there. That restriction is removed. Build `ignite-panel` with the `sqlite` or
+  `postgres` feature and set `DATABASE_URL` to a `sqlite://` or `postgres://` URL. On MySQL and
+  MariaDB the panel runs the same SQL as before.
+- Giving a role, granting a permission and registering the permissions use Laravel's
+  `insertOrIgnore` (https://laravel.com/docs/12.x/queries#inserts) for the connected database:
+  `INSERT IGNORE` on MySQL and MariaDB, `INSERT OR IGNORE` on SQLite and `ON CONFLICT DO
+  NOTHING` on PostgreSQL. Registering a permission keeps its `ON DUPLICATE KEY UPDATE` on MySQL
+  and MariaDB.
+- The sign-in throttle counts a failure with Laravel's `upsert`
+  (https://laravel.com/docs/12.x/queries#upserts): `ON DUPLICATE KEY UPDATE` on MySQL and
+  MariaDB, `ON CONFLICT (throttle_key) DO UPDATE` on SQLite and PostgreSQL.
+- A reset link and a profile picture replace the earlier row with `REPLACE INTO` on MySQL,
+  MariaDB and SQLite, as before, and with an upsert on PostgreSQL, which has no `REPLACE`.
+- The locks that keep the last enabled super-admin come from Orbit's `for_update`, which writes
+  `FOR UPDATE` on MySQL, MariaDB and PostgreSQL and nothing on SQLite (it has no row locks), as
+  Laravel's `lockForUpdate` does.
+- The Roles screen's search ignores case on every database (`ILIKE` on PostgreSQL) and matches
+  `%` and `_` literally on SQLite too (`ESCAPE '\'`).
+
+### Fixed
+- Signing in on PostgreSQL: the session row is inserted without reading back an integer id,
+  which PostgreSQL could not cast from the session's text id.
+
+### Tests
+- `tests/databases.rs`: on MySQL or MariaDB (`DATABASE_URL`), PostgreSQL
+  (`IGNITE_TEST_POSTGRES_URL`) and SQLite (`IGNITE_TEST_SQLITE_URL`), the panel mounts twice,
+  registers each permission once, creates a user, gives a role and a permission twice without a
+  duplicate, counts failed sign-ins, signs in, searches the Roles screen, adds a user on the
+  Users screen, saves a picture twice and sends two reset links.
+- `tests/migrations.rs`: `ignite user create` and `ignite user role add` (twice) now run on
+  every database after the migrations, not on MySQL only.
+
 ## [0.6.8] - 2026-11-28
 
 
