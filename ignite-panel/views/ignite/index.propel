@@ -49,12 +49,14 @@
       <input class="ig-input max-w-sm flex-[1_1_14rem]" type="search" name="q" value="{{ $search }}" placeholder="Search">@if (has_tab_param)
       <input type="hidden" name="tab" value="{{ $tab_param }}">@endif
       <button type="submit" class="ig-btn ig-btn-outline">Search</button>
-    </form>
+    </form>@if (has_bulk)
+    <form id="ig-bulk-form" class="flex flex-wrap items-center gap-3 border-b border-border p-5" method="post" action="{{ $bulk_url }}"><input type="hidden" name="_token" value="{{ $csrf_token }}"><input type="hidden" name="_back" value="{{ $return_url }}"><label class="sr-only" for="ig-bulk-action">Bulk actions</label><select id="ig-bulk-action" class="ig-input max-w-xs" name="bulk_action"><option value="">Bulk actions</option>@foreach (bulk in bulk_actions)<option value="{{ $bulk.name }}">{{ $bulk.label }}</option>@endforeach</select><button type="submit" class="ig-btn ig-btn-outline">Apply</button></form>@endif
 
     <div class="overflow-x-auto">
       <table class="ig-table">
         <thead>
-          <tr>
+          <tr>@if (has_bulk)
+            <th class="w-px"><input type="checkbox" data-ig-select-all aria-label="Select all"></th>@endif
             @foreach (column in columns)
               <th>
                 @if (column.sortable)
@@ -69,7 +71,8 @@
         </thead>
         <tbody>
           @forelse (row in rows)
-            <tr>
+            <tr>@if (has_bulk)
+              <td><input type="checkbox" name="ids[]" value="{{ $row.select_value }}" form="ig-bulk-form" data-ig-select-row aria-label="Select this record"></td>@endif
               @foreach (cell in row.cells)
                 <td>@if (cell.badge)<span class="ig-badge ig-badge-{{ $cell.color }}">{{ $cell.text }}</span>@else{{ $cell.text }}@endif@if (cell.has_badges)@foreach (inline in cell.badges) <span class="ig-badge ig-badge-{{ $inline.color }}">{{ $inline.text }}</span>@endforeach@endif</td>
               @endforeach
@@ -95,7 +98,19 @@
         </tbody>
       </table>
     </div>
-  </section>
+  </section>@if (has_bulk)
+  <script>
+  // The checkbox in the header selects or clears every row of the page, as WordPress's.
+  (() => {
+    const all = document.querySelector('[data-ig-select-all]');
+    const rows = Array.from(document.querySelectorAll('[data-ig-select-row]'));
+    if (!all) return;
+    all.addEventListener('change', () => rows.forEach((box) => { box.checked = all.checked; }));
+    rows.forEach((box) => box.addEventListener('change', () => {
+      all.checked = rows.length > 0 && rows.every((row) => row.checked);
+    }));
+  })();
+  </script>@endif
 
   <div class="mt-5 flex flex-wrap items-center gap-4 text-text">
     @if (has_prev)

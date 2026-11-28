@@ -42,9 +42,10 @@ use crate::users;
 use crate::views::{
     admin_theme_options, cell_text, compiled, content_width_class, editor_for, field_views,
     field_views_with, form_field_views, has_tabs, layout_columns, layout_grid_class, live_values,
-    record_form, render_page, structure_views, CardView, CellView, ColumnHead, DashboardPage,
-    FormChoices, FormPage, HeaderView, HiddenView, IndexPage, LatestRow, LatestTable, Layout,
-    LoginPage, ProfilePage, RowActionView, RowView, StructureContext, TabView, WidgetView,
+    record_form, render_page, structure_views, BulkActionView, CardView, CellView, ColumnHead,
+    DashboardPage, FormChoices, FormPage, HeaderView, HiddenView, IndexPage, LatestRow,
+    LatestTable, Layout, LoginPage, ProfilePage, RowActionView, RowView, StructureContext, TabView,
+    WidgetView,
 };
 
 /// The largest form body the panel reads.
@@ -91,7 +92,8 @@ pub(crate) fn all() -> Vec<Route> {
         edit_form_live,
         update,
         destroy,
-        run_row_action
+        run_row_action,
+        run_bulk_action
     ];
     all.extend(crate::password_reset::all());
     all
@@ -1403,8 +1405,21 @@ async fn index(
             can_delete: record_can_delete && !default_delete_hidden,
             has_actions: !actions.is_empty(),
             actions,
+            select_value: raw_record_key(resource.as_ref(), record)?,
         });
     }
+
+    // The bulk actions the user may run, from the ability on the resource; each record is
+    // checked again when the form is applied.
+    let bulk_actions: Vec<BulkActionView> = resource
+        .bulk_actions()
+        .iter()
+        .filter(|action| action.is_runnable() && session.may(slug, bulk_ability(action)))
+        .map(|action| BulkActionView {
+            name: action.name().to_string(),
+            label: action.get_label(),
+        })
+        .collect();
 
     let heads = shown
         .iter()
@@ -1467,7 +1482,7 @@ async fn index(
         index_url: index_url.clone(),
         search: search.clone(),
         columns: heads,
-        colspan: shown.len() + 1,
+        colspan: shown.len() + 1 + usize::from(!bulk_actions.is_empty()),
         rows,
         total,
         page: page_no,
@@ -1482,6 +1497,9 @@ async fn index(
         tab_param: tab_param.unwrap_or_default().to_string(),
         has_list_styles: !tabs.is_empty() || !badges.is_empty(),
         return_url: list_url(&index_url, &search, tab_param, sort_pair, page_no),
+        has_bulk: !bulk_actions.is_empty(),
+        bulk_actions,
+        bulk_url: format!("{index_url}/bulk"),
     };
     Ok(render_page(
         "ignite::index",
@@ -1963,6 +1981,136 @@ async fn run_row_action(
         Err(message) => set_flash(cookies, &registry.secret, &message),
     }
     Ok(Redirect::to(back_url(form.get("_back"), &index_url)))
+}
+
+/// Runs the bulk action posted as `bulk_action` on the records `ids[]` of the resource at
+/// `slug`, as a Filament bulk action: the bulk form above the table posts here with the CSRF
+/// token. The user needs the action's ability on the resource (update by default, or delete):
+/// 403 otherwise, and nothing runs. An unknown action is 404. Each record is then checked as
+/// the row action checks it (the user's query finds it, the policy allows the ability on it,
+/// the action is not hidden for it) and run; a record that fails, or whose handler refuses, is
+/// reported while the others still run. The flash shows the action's success message with the
+/// count when every record was done, and otherwise "N of M records processed." with the
+/// reasons, as WordPress's "N of M updated". The list shows again at `_back`, or its first page.
+#[post("/<slug>/bulk", data = "<body>")]
+async fn run_bulk_action(
+    slug: &str,
+    body: Data<'_>,
+    session: AdminUser,
+    cookies: &CookieJar<'_>,
+    registry: &State<Registry>,
+    db: &State<Database>,
+) -> Result<Redirect, Status> {
+    let resource = registry.find(slug).ok_or(Status::NotFound)?;
+    let form = read_form(body).await?;
+    check_csrf(cookies, &registry.secret, form.get("_token"))?;
+    let index_url = format!("{}/{}", registry.mount, resource.slug());
+    let back = back_url(form.get("_back"), &index_url);
+    // A blank choice is WordPress's "Bulk actions" placeholder: nothing to do.
+    let Some(name) = form.get("bulk_action") else {
+        set_flash(cookies, &registry.secret, "Select an action to apply.");
+        return Ok(Redirect::to(back));
+    };
+    let action = resource
+        .bulk_actions()
+        .iter()
+        .find(|action| action.name() == name && action.is_runnable())
+        .cloned()
+        .ok_or(Status::NotFound)?;
+    let ability = bulk_ability(&action);
+    authorize(registry, &session, slug, ability)?;
+
+    let mut ids: Vec<String> = Vec::new();
+    for id in form
+        .get("ids")
+        .and_then(|list| serde_json::from_str::<Vec<String>>(list).ok())
+        .unwrap_or_default()
+    {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        set_flash(cookies, &registry.secret, "Select at least one record.");
+        return Ok(Redirect::to(back));
+    }
+
+    let mut done = 0usize;
+    let mut reasons: Vec<String> = Vec::new();
+    for id in &ids {
+        match run_bulk_record(db, &session, &resource, &action, ability, id).await {
+            Ok(()) => done += 1,
+            Err(reason) => {
+                if !reasons.contains(&reason) {
+                    reasons.push(reason);
+                }
+            }
+        }
+    }
+    if done == ids.len() {
+        if let Some(message) = action.success_message(done) {
+            set_flash(cookies, &registry.secret, &message);
+        }
+    } else {
+        let message = format!(
+            "{done} of {} records processed. {}",
+            ids.len(),
+            reasons.join(" ")
+        );
+        set_flash(cookies, &registry.secret, &message);
+    }
+    Ok(Redirect::to(back))
+}
+
+/// Runs `action` on the record `id`, after the checks a row action makes. `Err` is the reason
+/// the record was not done, shown to the user.
+async fn run_bulk_record(
+    db: &State<Database>,
+    session: &AdminUser,
+    resource: &Arc<dyn Erased>,
+    action: &ignite_core::BulkAction,
+    ability: Action,
+    id: &str,
+) -> Result<(), String> {
+    let record = match authorize_record(db, session, resource, id, ability).await {
+        Ok(record) => record,
+        Err(Status::NotFound) => return Err("A selected record was not found.".to_string()),
+        Err(Status::Forbidden) => {
+            return Err("You are not allowed to do this on a selected record.".to_string())
+        }
+        Err(_) => return Err("A selected record could not be checked.".to_string()),
+    };
+    let row = record.as_object().cloned().unwrap_or_default();
+    if !action.is_visible(&row) {
+        return Err("This action is not available on a selected record.".to_string());
+    }
+    let numeric = row
+        .get("id")
+        .and_then(Value::as_i64)
+        .or_else(|| id.parse().ok())
+        .unwrap_or(0);
+    match action
+        .run(db.inner(), session.acting_user(), numeric, &row)
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            rocket::error!(
+                "ignite: the bulk action `{}` failed on a record of `{}`: {error}",
+                action.name(),
+                resource.slug()
+            );
+            Err("A database error stopped a selected record.".to_string())
+        }
+    }
+}
+
+/// The panel's ability for a bulk action's [`ActionAbility`](ignite_core::ActionAbility).
+fn bulk_ability(action: &ignite_core::BulkAction) -> Action {
+    match action.ability() {
+        ignite_core::ActionAbility::Update => Action::Update,
+        ignite_core::ActionAbility::Delete => Action::Delete,
+    }
 }
 
 /// Whether the resource hides the built-in Delete button of `record`
@@ -2467,6 +2615,12 @@ pub(crate) fn db_status(error: OrbitError) -> Status {
 /// `id`, or the value of the resource's `record_route_key_name`, percent-encoded. A record
 /// without it is a server error.
 fn record_key(resource: &dyn Erased, record: &Value) -> Result<String, Status> {
+    raw_record_key(resource, record).map(|key| path_segment(&key))
+}
+
+/// The route key of `record` as [`record_key`], not encoded for a path: the value a checkbox
+/// posts, and the key the resource's `find` takes.
+fn raw_record_key(resource: &dyn Erased, record: &Value) -> Result<String, Status> {
     let name = resource.record_route_key_name();
     let key = match record.get(name) {
         Some(Value::Number(number)) if name != "id" || number.is_i64() => number.to_string(),
@@ -2480,7 +2634,7 @@ fn record_key(resource: &dyn Erased, record: &Value) -> Result<String, Status> {
             Status::InternalServerError
         })?,
     };
-    Ok(path_segment(&key))
+    Ok(key)
 }
 
 /// The key of a record a save gave back, as [`record_key`], or `None` when the save gave back

@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use ignite_core::structure::with_hidden_sub_fields;
 use ignite_core::{
-    ActingUser, ColumnBadges, ColumnDef, Database, FieldConditions, FieldDef, FieldErrors,
-    FieldKindDef, FormContext, FormInput, FormLayout, IgniteResource, LatestRecords, ListFilter,
-    ListQuery, RegisteredResource, Repeaters, Row, RowAction, Stat, Tab,
+    ActingUser, BulkAction, ColumnBadges, ColumnDef, Database, FieldConditions, FieldDef,
+    FieldErrors, FieldKindDef, FormContext, FormInput, FormLayout, IgniteResource, LatestRecords,
+    ListFilter, ListQuery, RegisteredResource, Repeaters, Row, RowAction, Stat, Tab,
 };
 use orbit_orm::Error;
 use serde::Serialize;
@@ -86,6 +86,8 @@ pub(crate) trait Erased: Send + Sync {
     fn hide_empty_tabs(&self) -> bool;
     /// The actions on each row of the list, in display order.
     fn row_actions(&self) -> &[RowAction];
+    /// The actions on the records ticked in the list, in display order.
+    fn bulk_actions(&self) -> &[BulkAction];
     /// The records whose built-in Delete button is hidden, if set.
     fn hide_default_delete_when(&self) -> Option<&ListFilter>;
     /// One page of records as JSON, and the total count.
@@ -176,6 +178,7 @@ pub(crate) struct Adapter<R> {
     tabs: Vec<Tab>,
     column_badges: ColumnBadges,
     row_actions: Vec<RowAction>,
+    bulk_actions: Vec<BulkAction>,
     hide_default_delete_when: Option<ListFilter>,
     resource: PhantomData<fn() -> R>,
 }
@@ -191,6 +194,7 @@ impl<R: IgniteResource> Adapter<R> {
             tabs: R::tabs(),
             column_badges: R::column_badges(),
             row_actions: R::row_actions(),
+            bulk_actions: R::bulk_actions(),
             hide_default_delete_when: R::hide_default_delete_when(),
             resource: PhantomData,
         }
@@ -326,6 +330,10 @@ impl<R: IgniteResource> Erased for Adapter<R> {
 
     fn row_actions(&self) -> &[RowAction] {
         &self.row_actions
+    }
+
+    fn bulk_actions(&self) -> &[BulkAction] {
+        &self.bulk_actions
     }
 
     fn hide_default_delete_when(&self) -> Option<&ListFilter> {
@@ -928,6 +936,10 @@ impl Erased for RuntimeAdapter {
 
     fn row_actions(&self) -> &[RowAction] {
         self.0.row_actions()
+    }
+
+    fn bulk_actions(&self) -> &[BulkAction] {
+        self.0.bulk_actions()
     }
 
     fn hide_default_delete_when(&self) -> Option<&ListFilter> {

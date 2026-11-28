@@ -969,6 +969,12 @@ pub(crate) struct IndexPage {
     /// The list's address with its search, tab, sort and page, which a row action's form sends
     /// back as `_back`, so the list shows the same page after the action.
     pub(crate) return_url: String,
+    /// Whether the list has bulk actions the user may run: shows the checkbox column and the
+    /// bulk-action select with its Apply button.
+    pub(crate) has_bulk: bool,
+    pub(crate) bulk_actions: Vec<BulkActionView>,
+    /// Where the bulk form posts.
+    pub(crate) bulk_url: String,
 }
 
 /// One tab of a list page: its label, the number of rows it matches for the current search,
@@ -1007,6 +1013,15 @@ pub(crate) struct RowView {
     /// order: those whose visibility rule holds for it and, for a POST, that the user may run.
     pub(crate) actions: Vec<RowActionView>,
     pub(crate) has_actions: bool,
+    /// The value of the row's checkbox: the record's route key, as the bulk form posts it.
+    pub(crate) select_value: String,
+}
+
+/// One option of the bulk-action select above the table.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct BulkActionView {
+    pub(crate) name: String,
+    pub(crate) label: String,
 }
 
 /// One row action on a record of the list: a link, or a form that posts to the panel.
