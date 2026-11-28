@@ -6,6 +6,8 @@ All notable changes to Ignite are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-11-28
+
 ### Added
 - Bulk actions on list screens, as Filament's `BulkAction` in `toolbarActions()`
   (https://filamentphp.com/docs/4.x/tables/actions, "Bulk actions") and WordPress's "Bulk actions"
@@ -46,6 +48,25 @@ All notable changes to Ignite are listed here. The format follows
   shows the row again. New: `FieldConditions::hidden_sub_fields`,
   `structure::without_sub_fields` and `structure::with_hidden_sub_fields` (the panel runs a
   resource's validation inside it, so its value checks skip the hidden sub-fields).
+- Sidebar, opt-in: a navigation entry listed under several parents.
+  `IgniteResource::NAVIGATION_PARENT_ITEMS`, the derive's `navigation_parent_items = ["posts",
+  "pages"]` and `RuntimeResource::navigation_parent_items([...])` list a resource under each of
+  these parents that the sidebar shows, as a WordPress taxonomy's screen is listed under every
+  post type it is attached to. Filament takes one `$navigationParentItem`
+  (https://filamentphp.com/docs/4.x/navigation/overview#grouping-navigation-items-under-other-items),
+  so this is Ignite's addition; it keeps Filament's rule that the parents are in the entry's
+  group. The parents are `navigation_parent_item` first, then these, each once. On the
+  resource's own page its link is the current page under its first shown parent only.
+  `ignite_core::navigation_parents` joins the two. `navigation_parent_item` works as before.
+- Sidebar, opt-in: `IgniteResource::SHOULD_REGISTER_NAVIGATION`, the derive's
+  `should_register_navigation = false` and `RuntimeResource::should_register_navigation(false)`
+  leave a resource out of the sidebar, as Filament's `$shouldRegisterNavigation`
+  (https://filamentphp.com/docs/4.x/navigation/overview#disabling-resource-or-page-navigation-items)
+  and WordPress's `show_in_menu => false`. An entry none of whose parents is shown is not listed
+  (as a child whose parent is missing never was), so hiding a post type hides the taxonomies
+  listed only under it. The pages still answer: guard them with the resource's policy.
+- `RuntimeResource` has the public fields `navigation_parent_items` and
+  `should_register_navigation`.
 
 ### Changed
 - **Behaviour change (only for a resource that already declared one):** a `visible` or
@@ -85,6 +106,13 @@ All notable changes to Ignite are listed here. The format follows
   registers each permission once, creates a user, gives a role and a permission twice without a
   duplicate, counts failed sign-ins, signs in, searches the Roles screen, adds a user on the
   Users screen, saves a picture twice and sends two reset links.
+- `tests/row_conditions.rs`: two repeater rows with different values show different
+  sub-fields, a live change shows the sub-field, a hidden sub-field is neither checked nor
+  saved (even when sent), and a shown one is still required.
+- `tests/navigation_parents.rs`: a multi-parent entry renders under each parent in order, is
+  current under its first parent only, an entry left out of the sidebar keeps its page, an
+  entry whose parents are all hidden is absent, and the derive sets the new constants. The
+  existing navigation snapshots are unchanged.
 - `tests/migrations.rs`: `ignite user create` and `ignite user role add` (twice) now run on
   every database after the migrations, not on MySQL only.
 
