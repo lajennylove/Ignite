@@ -6,6 +6,22 @@ All notable changes to Ignite are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Default values on the create form, as Filament's `default()`
+  (https://filamentphp.com/docs/4.x/forms/overview, "Setting the default value of a field":
+  "defaults are used on the Create page, not the Edit page"): `FieldConditions::default_value(field,
+  value)` takes a literal (`"draft"`, `true`, a JSON list for a checkbox list or a repeater) and
+  `FieldConditions::default_with(field, |form| ...)` computes one from the create form's state
+  (the user and the fields before it, as Filament's `$get`); `RuntimeResource::default_value` and
+  `default_with` set them on a runtime resource, and a static resource returns them from
+  `IgniteResource::conditions()`. The create form, and a dashboard form widget, show the default
+  (a select's option chosen, a checkbox ticked); a create whose request does not send the field
+  saves the default, as Laravel's `$request->input('name', $default)`
+  (https://laravel.com/docs/12.x/requests#retrieving-an-input-value). A field sent blank stays
+  blank, and an unticked checkbox sends nothing, so it saves `false` whatever its default. The
+  edit form always shows the stored value. `FieldConditions::default_form`, `with_defaults` and
+  `has_default` are what the panel calls. A field with no default renders and saves as before.
+
 ### Changed
 - `orbit-orm` 0.4.1.
 - **Behaviour change:** the admin panel runs on SQLite and PostgreSQL as well as MySQL and

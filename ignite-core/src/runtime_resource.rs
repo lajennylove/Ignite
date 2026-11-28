@@ -847,6 +847,25 @@ impl RuntimeResource {
         self
     }
 
+    /// Gives the field `field` the default value `value` on the create form, as Filament's
+    /// `->default(...)`; the edit form shows the stored value. See
+    /// [`FieldConditions::default_value`].
+    pub fn default_value(mut self, field: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.conditions = self.conditions.default_value(field, value);
+        self
+    }
+
+    /// Gives the field `field` a default computed from the create form's state, as Filament's
+    /// `->default(fn (Get $get) => ...)`. See [`FieldConditions::default_with`].
+    pub fn default_with(
+        mut self,
+        field: impl Into<String>,
+        rule: impl Fn(&FormContext<'_>) -> Value + Send + Sync + 'static,
+    ) -> Self {
+        self.conditions = self.conditions.default_with(field, rule);
+        self
+    }
+
     /// Fills the field `field` with the slug of the field `source` until the user edits it, as
     /// Filament's slug pattern. See [`FieldConditions::slug_from`].
     pub fn slug_from(mut self, field: impl Into<String>, source: impl Into<String>) -> Self {

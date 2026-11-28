@@ -13,6 +13,9 @@
 //! the browser: the panel's script sends the form to the server, which runs the conditions on
 //! the new values and returns the fields to show.
 //!
+//! A field can also have a default value on the create form, as Filament's `default()`: see
+//! [`FieldConditions::default_value`].
+//!
 //! ```ignore
 //! RuntimeResource::new("posts", "Posts", "Post", PostData)
 //!     .field(kind_field)
@@ -112,6 +115,9 @@ impl<'a> FormContext<'a> {
 /// A condition on a field.
 type Rule = Arc<dyn Fn(&FormContext<'_>) -> bool + Send + Sync>;
 
+/// A field's default value on the create form, from the form's state.
+type DefaultRule = Arc<dyn Fn(&FormContext<'_>) -> Value + Send + Sync>;
+
 /// The conditions of a form's fields, by field name, and the fields that are live. Each
 /// method takes the field's name and returns the conditions, so they chain.
 ///
@@ -131,6 +137,8 @@ pub struct FieldConditions {
     slug_locks: HashMap<String, Rule>,
     /// When each field is shown but not editable, by field name.
     disabled: HashMap<String, Rule>,
+    /// The default value of each field on the create form, by field name.
+    defaults: HashMap<String, DefaultRule>,
 }
 
 impl fmt::Debug for FieldConditions {
@@ -143,6 +151,10 @@ impl fmt::Debug for FieldConditions {
             .field("slugs", &self.slugs)
             .field("slug_locks", &names(&self.slug_locks))
             .field("disabled", &names(&self.disabled))
+            .field(
+                "defaults",
+                &self.defaults.keys().cloned().collect::<BTreeSet<_>>(),
+            )
             .finish()
     }
 }
@@ -338,6 +350,100 @@ impl FieldConditions {
         }
         hidden
     }
+
+    /// Gives `field` the default value `value` on the create form, as Filament's
+    /// `->default(...)`: the create form shows it (a checkbox is ticked by `true`, a select has
+    /// the value chosen, a checkbox list or a repeater takes JSON such as `["a","b"]`), and a
+    /// create whose request does not send the field saves it, as Laravel's
+    /// `$request->input('name', $default)`. The edit form always shows the stored value, as
+    /// Filament uses defaults on the Create page only. A field with no default shows blank, as
+    /// before.
+    ///
+    /// An unticked checkbox sends nothing, so a checkbox default only ticks the box on the
+    /// create form: a create that does not send the checkbox saves `false`, as Laravel's
+    /// `$request->boolean()`. A field hidden or disabled on the create form is not saved,
+    /// default or not. A later default for the same field replaces the earlier one.
+    pub fn default_value(self, field: impl Into<String>, value: impl Into<Value>) -> Self {
+        let value = value.into();
+        self.default_with(field, move |_| value.clone())
+    }
+
+    /// Gives `field` a default computed from the create form's state, as Filament's
+    /// `->default(fn (Get $get) => ...)`: `rule` is given the create form's [`FormContext`]
+    /// (no record, the signed-in user, and the form's values so far: on the form shown, the
+    /// defaults of the fields before `field` in the form's order; on a save, the values the
+    /// request sent and those defaults). Otherwise as
+    /// [`default_value`](Self::default_value).
+    pub fn default_with(
+        mut self,
+        field: impl Into<String>,
+        rule: impl Fn(&FormContext<'_>) -> Value + Send + Sync + 'static,
+    ) -> Self {
+        self.defaults.insert(field.into(), Arc::new(rule));
+        self
+    }
+
+    /// Whether `field` has a default value on the create form.
+    pub fn has_default(&self, field: &str) -> bool {
+        self.defaults.contains_key(field)
+    }
+
+    /// The values the create form shows for `user` before anything is typed: the default of
+    /// each field of `fields` that has one, in the fields' order, as form text.
+    pub fn default_form(&self, fields: &[FieldDef], user: &ActingUser) -> FormInput {
+        self.fill_defaults(fields, user, &FormInput::default(), true)
+    }
+
+    /// `values`, a submitted create form, with the default of each field the request did not
+    /// send ([`FormInput::has`] is false), except a checkbox: an unticked checkbox sends
+    /// nothing, so it stays unticked. The panel calls it before it checks a create.
+    pub fn with_defaults(
+        &self,
+        fields: &[FieldDef],
+        user: &ActingUser,
+        values: &FormInput,
+    ) -> FormInput {
+        self.fill_defaults(fields, user, values, false)
+    }
+
+    fn fill_defaults(
+        &self,
+        fields: &[FieldDef],
+        user: &ActingUser,
+        values: &FormInput,
+        checkboxes: bool,
+    ) -> FormInput {
+        let mut state = values.clone();
+        if self.defaults.is_empty() {
+            return state;
+        }
+        for field in fields {
+            let Some(rule) = self.defaults.get(&field.name) else {
+                continue;
+            };
+            if state.has(&field.name)
+                || (!checkboxes && field.kind == crate::FieldKindDef::Checkbox)
+            {
+                continue;
+            }
+            let value = rule(&FormContext::new(Operation::Create, None, user, &state));
+            if let Some(text) = form_text(&value) {
+                state.insert(field.name.clone(), text);
+            }
+        }
+        state
+    }
+}
+
+/// A JSON value as a form sends it: `true` as `on`, text as it is, a number or a structured
+/// value as JSON text. `null` and `false` are not sent.
+fn form_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Null | Value::Bool(false) => None,
+        Value::Bool(true) => Some("on".to_string()),
+        Value::String(text) => Some(text.clone()),
+        other => Some(other.to_string()),
+    }
 }
 
 /// `values`, with each field of `hidden` holding its stored value in `record` instead, or no
@@ -492,5 +598,30 @@ mod tests {
         let hidden =
             conditions.hidden_fields(&fields, Operation::Edit, Some(&record), &user, &sent);
         assert_eq!(hidden, BTreeSet::from(["secret".into()]));
+    }
+
+    #[test]
+    fn defaults_fill_the_create_form_in_order_and_skip_sent_fields() {
+        let conditions = FieldConditions::new()
+            .default_value("status", "draft")
+            .default_value("featured", true)
+            .default_with("summary", |form| {
+                Value::from(format!("{} post", form.get("status").unwrap_or("?")))
+            });
+        let mut featured = field("featured");
+        featured.kind = FieldKindDef::Checkbox;
+        let fields = [field("status"), featured, field("summary"), field("title")];
+        let user = user();
+        let shown = conditions.default_form(&fields, &user);
+        assert_eq!(shown.get("status"), Some("draft"));
+        assert!(shown.checkbox("featured"));
+        assert_eq!(shown.get("summary"), Some("draft post"));
+        assert!(!shown.has("title"));
+        let saved = conditions.with_defaults(&fields, &user, &form(&[("status", "publish")]));
+        assert_eq!(saved.get("summary"), Some("publish post"));
+        assert!(
+            !saved.has("featured"),
+            "an unticked checkbox stays unticked"
+        );
     }
 }

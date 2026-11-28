@@ -276,7 +276,12 @@ async fn dashboard_widgets(
                     lookups,
                     media: HashMap::new(),
                 };
-                let empty = (FormInput::default(), FieldErrors::new());
+                // A form widget creates a record: it shows the fields' defaults, as the create
+                // form does.
+                let empty = (
+                    resource.conditions().default_form(resource.fields(), user),
+                    FieldErrors::new(),
+                );
                 let (values, errors) = match refused {
                     Some(refused) if refused.index == index => (refused.form, refused.errors),
                     _ => (&empty.0, &empty.1),
@@ -1495,7 +1500,10 @@ async fn new_form(
 ) -> Result<PropelView, Status> {
     authorize(registry, &session, slug, Action::Create)?;
     let resource = registry.find(slug).ok_or(Status::NotFound)?;
-    let form = FormInput::default();
+    // The create form shows each field's default, as Filament's `default()`.
+    let form = resource
+        .conditions()
+        .default_form(resource.fields(), session.acting_user());
     let hidden = hidden_fields(&resource, Operation::Create, None, &session, &form);
     let choices = form_choices(db, &session, &resource, &form).await?;
     let layout = Layout::new(
@@ -1582,6 +1590,10 @@ async fn create(
     let form = read_form(body).await?;
     check_csrf(cookies, &registry.secret, form.get("_token"))?;
     let form = structured_input(resource.fields(), &form);
+    // A field the request did not send takes its default, as Laravel's `input($key, $default)`.
+    let form = resource
+        .conditions()
+        .with_defaults(resource.fields(), session.acting_user(), &form);
     let hidden = hidden_fields(&resource, Operation::Create, None, &session, &form);
     // A disabled field is not saved, as in Filament: it is left out as a hidden one is.
     let skipped = skipped_fields(&hidden, &resource, Operation::Create, None, &session, &form);
