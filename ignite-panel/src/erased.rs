@@ -29,8 +29,11 @@ pub(crate) trait Erased: Send + Sync {
     fn navigation_group(&self) -> Option<&str>;
     /// The resource's place in the navigation, if set: lower first.
     fn navigation_sort(&self) -> Option<i32>;
-    /// The navigation entry the resource is listed under (its label or slug), if any.
-    fn navigation_parent_item(&self) -> Option<&str>;
+    /// The navigation entries the resource is listed under (labels or slugs), in order: its
+    /// parent item, then its parent items. Empty for an entry of its own.
+    fn navigation_parent_items(&self) -> Vec<&str>;
+    /// Whether the resource has a navigation entry (`SHOULD_REGISTER_NAVIGATION`).
+    fn should_register_navigation(&self) -> bool;
     /// The CSS classes of the navigation entry's icon, if set.
     fn navigation_icon(&self) -> Option<&str>;
     /// The label of the navigation entry's create link, or `None` when it lists none.
@@ -262,8 +265,15 @@ impl<R: IgniteResource> Erased for Adapter<R> {
         R::NAVIGATION_SORT
     }
 
-    fn navigation_parent_item(&self) -> Option<&str> {
-        R::NAVIGATION_PARENT_ITEM
+    fn navigation_parent_items(&self) -> Vec<&str> {
+        ignite_core::navigation_parents(
+            R::NAVIGATION_PARENT_ITEM,
+            R::NAVIGATION_PARENT_ITEMS.iter().copied(),
+        )
+    }
+
+    fn should_register_navigation(&self) -> bool {
+        R::SHOULD_REGISTER_NAVIGATION
     }
 
     fn navigation_icon(&self) -> Option<&str> {
@@ -844,8 +854,12 @@ impl Erased for RuntimeAdapter {
         self.0.navigation_sort()
     }
 
-    fn navigation_parent_item(&self) -> Option<&str> {
-        self.0.navigation_parent_item()
+    fn navigation_parent_items(&self) -> Vec<&str> {
+        self.0.navigation_parent_items()
+    }
+
+    fn should_register_navigation(&self) -> bool {
+        self.0.should_register_navigation()
     }
 
     fn navigation_icon(&self) -> Option<&str> {

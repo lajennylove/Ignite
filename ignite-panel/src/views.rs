@@ -310,7 +310,7 @@ impl Layout {
                     label: "Dashboard".to_string(),
                     group: None,
                     sort: None,
-                    parent: None,
+                    parents: Vec::new(),
                     item: (
                         NavGroup {
                             active: section.is_empty(),
@@ -333,7 +333,7 @@ impl Layout {
                         label: item.label().to_string(),
                         group: item.group_name().map(str::to_string),
                         sort: item.sort_value(),
-                        parent: None,
+                        parents: Vec::new(),
                         item: (
                             entry_view(
                                 item.label(),
@@ -349,13 +349,22 @@ impl Layout {
                         registry
                             .all()
                             .into_iter()
-                            .filter(|r| user.may(r.slug(), Action::ViewAny))
+                            // A resource that opts out of the navigation, as Filament's
+                            // `$shouldRegisterNavigation = false`, has no entry.
+                            .filter(|r| {
+                                r.should_register_navigation()
+                                    && user.may(r.slug(), Action::ViewAny)
+                            })
                             .map(|r| Entry {
                                 key: r.slug().to_string(),
                                 label: r.navigation_label().to_string(),
                                 group: r.navigation_group().map(str::to_string),
                                 sort: r.navigation_sort(),
-                                parent: r.navigation_parent_item().map(str::to_string),
+                                parents: r
+                                    .navigation_parent_items()
+                                    .into_iter()
+                                    .map(str::to_string)
+                                    .collect(),
                                 item: (
                                     NavGroup {
                                         has_add: r.navigation_create_item().is_some()
@@ -382,7 +391,19 @@ impl Layout {
                     .iter()
                     .map(|group| group.label().to_string())
                     .collect();
-                arrange(entries, &declared)
+                let mut sections = arrange(entries, &declared);
+                // An entry listed under several parents is the current page under the first
+                // of them only, so one link is marked as the page and one parent opens.
+                let mut current = false;
+                for node in sections.iter_mut().flat_map(|s| s.items.iter_mut()) {
+                    for (child, _) in &mut node.children {
+                        if child.active {
+                            child.active = !current;
+                            current = true;
+                        }
+                    }
+                }
+                sections
                     .into_iter()
                     .enumerate()
                     .map(|(index, section)| {

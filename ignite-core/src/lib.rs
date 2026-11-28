@@ -36,7 +36,7 @@ pub use orbit_orm::Database;
 pub use password::{hash_password, verify_password};
 pub use policy::{policy, register_policy, unregister_policy, ActingUser, Policy, ResourceAction};
 pub use query::{escape_like, Direction, ListQuery, Page};
-pub use resource::{table_name_is, IgniteResource};
+pub use resource::{navigation_parents, table_name_is, IgniteResource};
 pub use runtime_resource::{
     register_runtime, reserve_slugs, runtime_resource, runtime_resources, unregister_runtime,
     validate_fields_for_update, BlockDef, ColumnDef, FieldDef, FieldKindDef, FormNotice, FormRule,

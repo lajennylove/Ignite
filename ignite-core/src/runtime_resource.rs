@@ -593,6 +593,13 @@ pub struct RuntimeResource {
     /// `$navigationParentItem`: the parent's label or slug. See
     /// [`IgniteResource::NAVIGATION_PARENT_ITEM`](crate::IgniteResource::NAVIGATION_PARENT_ITEM).
     pub navigation_parent_item: Option<String>,
+    /// More navigation entries the resource is listed under, by label or slug. See
+    /// [`IgniteResource::NAVIGATION_PARENT_ITEMS`](crate::IgniteResource::NAVIGATION_PARENT_ITEMS).
+    pub navigation_parent_items: Vec<String>,
+    /// Whether the resource has a navigation entry, as Filament's `$shouldRegisterNavigation`.
+    /// The default is `true`. See
+    /// [`IgniteResource::SHOULD_REGISTER_NAVIGATION`](crate::IgniteResource::SHOULD_REGISTER_NAVIGATION).
+    pub should_register_navigation: bool,
     /// The name of the navigation entry's icon, such as `post`, as Filament's
     /// `$navigationIcon`. See [`IgniteResource::NAVIGATION_ICON`](crate::IgniteResource::NAVIGATION_ICON).
     pub navigation_icon: Option<String>,
@@ -673,6 +680,11 @@ impl fmt::Debug for RuntimeResource {
             .field("navigation_group", &self.navigation_group)
             .field("navigation_sort", &self.navigation_sort)
             .field("navigation_parent_item", &self.navigation_parent_item)
+            .field("navigation_parent_items", &self.navigation_parent_items)
+            .field(
+                "should_register_navigation",
+                &self.should_register_navigation,
+            )
             .field("navigation_icon", &self.navigation_icon)
             .field("navigation_create_item", &self.navigation_create_item)
             .field("navigation_create_label", &self.navigation_create_label)
@@ -716,6 +728,8 @@ impl RuntimeResource {
             navigation_group: None,
             navigation_sort: None,
             navigation_parent_item: None,
+            navigation_parent_items: Vec::new(),
+            should_register_navigation: true,
             navigation_icon: None,
             navigation_create_item: true,
             navigation_create_label: None,
@@ -780,6 +794,27 @@ impl RuntimeResource {
     /// [`IgniteResource::NAVIGATION_PARENT_ITEM`](crate::IgniteResource::NAVIGATION_PARENT_ITEM).
     pub fn navigation_parent_item(mut self, parent: impl Into<String>) -> Self {
         self.navigation_parent_item = Some(parent.into());
+        self
+    }
+
+    /// Lists the resource under each of the navigation entries `parents` (labels or slugs)
+    /// that the sidebar shows, as a taxonomy's screen under every post type it is attached
+    /// to. See
+    /// [`IgniteResource::NAVIGATION_PARENT_ITEMS`](crate::IgniteResource::NAVIGATION_PARENT_ITEMS).
+    pub fn navigation_parent_items<I>(mut self, parents: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: Into<String>,
+    {
+        self.navigation_parent_items
+            .extend(parents.into_iter().map(Into::into));
+        self
+    }
+
+    /// Whether the resource has a navigation entry, as Filament's `shouldRegisterNavigation`.
+    /// See [`IgniteResource::SHOULD_REGISTER_NAVIGATION`](crate::IgniteResource::SHOULD_REGISTER_NAVIGATION).
+    pub fn should_register_navigation(mut self, listed: bool) -> Self {
+        self.should_register_navigation = listed;
         self
     }
 
@@ -1315,6 +1350,23 @@ impl RegisteredResource {
     /// The navigation entry the resource is listed under, if any.
     pub fn navigation_parent_item(&self) -> Option<&str> {
         self.resource.navigation_parent_item.as_deref()
+    }
+
+    /// Every navigation entry the resource is listed under: its parent item, then its parent
+    /// items, each once, without blank names.
+    pub fn navigation_parent_items(&self) -> Vec<&str> {
+        crate::navigation_parents(
+            self.resource.navigation_parent_item.as_deref(),
+            self.resource
+                .navigation_parent_items
+                .iter()
+                .map(String::as_str),
+        )
+    }
+
+    /// Whether the resource has a navigation entry.
+    pub fn should_register_navigation(&self) -> bool {
+        self.resource.should_register_navigation
     }
 
     /// The name of the navigation entry's icon, if set.

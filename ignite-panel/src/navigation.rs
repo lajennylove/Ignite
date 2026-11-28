@@ -3,7 +3,7 @@
 //! order the panel declares them ([`Ignite::navigation_groups`](crate::Ignite::navigation_groups)),
 //! and a group the panel does not declare comes after the declared ones, as in Filament. An
 //! entry that names a parent item is listed under that parent, as Filament's
-//! `$navigationParentItem`.
+//! `$navigationParentItem`; an entry that names several is listed under each of them.
 
 /// A navigation group as the panel declares it, as Filament's `NavigationGroup`: its label,
 /// and whether its entries can be collapsed under its heading. Pass it to
@@ -203,14 +203,14 @@ impl NavigationItem {
 }
 
 /// An entry of the sidebar with what places it: its key (the slug), its label, its group, its
-/// sort and the parent it is listed under.
+/// sort and the parents it is listed under (none for an entry of its own).
 pub(crate) struct Entry<T> {
     pub(crate) item: T,
     pub(crate) key: String,
     pub(crate) label: String,
     pub(crate) group: Option<String>,
     pub(crate) sort: Option<i32>,
-    pub(crate) parent: Option<String>,
+    pub(crate) parents: Vec<String>,
 }
 
 /// An entry of a section, with the entries listed under it, in order.
@@ -239,7 +239,12 @@ pub(crate) struct Section<T> {
 /// - An entry with a parent is listed under the entry of its section whose key or label is the
 ///   parent's name, in the order above. As in Filament, only an entry without a parent can be
 ///   a parent, and an entry whose parent is not in its section is left out.
-pub(crate) fn arrange<T>(mut entries: Vec<Entry<T>>, declared: &[String]) -> Vec<Section<T>> {
+/// - An entry with several parents is listed under each of them that is in its section, and is
+///   left out when none is.
+pub(crate) fn arrange<T: Clone>(
+    mut entries: Vec<Entry<T>>,
+    declared: &[String],
+) -> Vec<Section<T>> {
     // A stable sort: entries with the same sort keep the order they were added in.
     entries.sort_by_key(|entry| entry.sort);
 
@@ -286,13 +291,11 @@ pub(crate) fn arrange<T>(mut entries: Vec<Entry<T>>, declared: &[String]) -> Vec
 
 /// Lists each entry of a section that names a parent under that parent, keeping the order of
 /// `entries`, as Filament's navigation does. The parent is found by key first, then by label.
-fn nest<T>(entries: Vec<Entry<T>>) -> Vec<Node<T>> {
-    let (children, parents): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| {
-        entry
-            .parent
-            .as_deref()
-            .is_some_and(|parent| !parent.trim().is_empty())
-    });
+/// An entry that names several parents is listed under each one found.
+fn nest<T: Clone>(entries: Vec<Entry<T>>) -> Vec<Node<T>> {
+    let (children, parents): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .partition(|entry| entry.parents.iter().any(|parent| !parent.trim().is_empty()));
     let mut nodes: Vec<(String, String, Node<T>)> = parents
         .into_iter()
         .map(|entry| {
@@ -304,14 +307,18 @@ fn nest<T>(entries: Vec<Entry<T>>) -> Vec<Node<T>> {
         })
         .collect();
     for child in children {
-        let parent = child.parent.unwrap_or_default();
-        let found = nodes
-            .iter()
-            .position(|(key, _, _)| *key == parent)
-            .or_else(|| nodes.iter().position(|(_, label, _)| *label == parent));
-        // A child whose parent is not in the section is left out, as in Filament.
-        if let Some(index) = found {
-            nodes[index].2.children.push(child.item);
+        let mut placed: Vec<usize> = Vec::new();
+        for parent in child.parents.iter().filter(|p| !p.trim().is_empty()) {
+            let found = nodes
+                .iter()
+                .position(|(key, _, _)| key == parent)
+                .or_else(|| nodes.iter().position(|(_, label, _)| label == parent));
+            // A child whose parent is not in the section is left out, as in Filament. A parent
+            // named twice (by key and by label) lists the child once.
+            if let Some(index) = found.filter(|index| !placed.contains(index)) {
+                nodes[index].2.children.push(child.item.clone());
+                placed.push(index);
+            }
         }
     }
     nodes.into_iter().map(|(_, _, node)| node).collect()
@@ -328,7 +335,7 @@ mod tests {
             label: label.to_string(),
             group: group.map(str::to_string),
             sort,
-            parent: None,
+            parents: Vec::new(),
         }
     }
 
@@ -339,7 +346,7 @@ mod tests {
         parent: &str,
     ) -> Entry<&'static str> {
         Entry {
-            parent: Some(parent.to_string()),
+            parents: vec![parent.to_string()],
             ..entry(label, group, sort)
         }
     }
@@ -489,6 +496,36 @@ mod tests {
     fn a_blank_parent_is_no_parent() {
         let sections = arrange(vec![child("Widgets", None, None, " ")], &[]);
         assert_eq!(items(&sections[0]), ["Widgets"]);
+    }
+
+    #[test]
+    fn an_entry_with_several_parents_is_listed_under_each_one_shown() {
+        let tags = |parents: &[&str]| Entry {
+            parents: parents.iter().map(|p| p.to_string()).collect(),
+            ..entry("Tags", Some("Content"), Some(5))
+        };
+        let sections = arrange(
+            vec![
+                entry("Posts", Some("Content"), Some(1)),
+                entry("Pages", Some("Content"), Some(2)),
+                child("Categories", Some("Content"), Some(1), "Posts"),
+                tags(&["Posts", "pages", "Nowhere", "posts"]),
+            ],
+            &[],
+        );
+        assert_eq!(items(&sections[1]), ["Posts", "Pages"]);
+        assert_eq!(sections[1].items[0].children, ["Categories", "Tags"]);
+        assert_eq!(sections[1].items[1].children, ["Tags"]);
+
+        // None of its parents is in the section: it is left out, as a single-parent entry is.
+        let sections = arrange(
+            vec![entry("Posts", None, None), tags(&["Movies", "Books"])],
+            &[],
+        );
+        assert_eq!(items(&sections[0]), ["Posts"]);
+        assert!(sections[0].items[0].children.is_empty());
+        assert_eq!(sections.len(), 2);
+        assert!(sections[1].items.is_empty());
     }
 
     #[test]

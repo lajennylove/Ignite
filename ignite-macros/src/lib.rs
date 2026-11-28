@@ -25,6 +25,8 @@ use syn::{
 /// - `#[ignite(navigation_group = "Shop")]`: the navigation group the entry is listed under, as Filament's `$navigationGroup`. Defaults to none: the entry is listed before the groups.
 /// - `#[ignite(navigation_sort = 2)]`: the entry's place, as Filament's `$navigationSort`: lower first. Defaults to none, which comes before any number.
 /// - `#[ignite(navigation_parent_item = "Posts")]`: the navigation entry the resource is listed under, as Filament's `$navigationParentItem`: the parent's label or slug, in the same navigation group. Defaults to none: the resource is an entry of its own.
+/// - `#[ignite(navigation_parent_items = ["Posts", "Pages"])]`: more navigation entries the resource is listed under, each by label or slug: it is listed under each of them that the sidebar shows, as a taxonomy's screen under every post type it is attached to (Filament takes one parent item; this is Ignite's addition). Defaults to none.
+/// - `#[ignite(should_register_navigation = false)]`: leaves the resource out of the sidebar, as Filament's `$shouldRegisterNavigation`, and with it the entries listed only under it. Its pages still answer. Defaults to `true`.
 /// - `#[ignite(navigation_icon = "post")]`: the name of the entry's icon, as Filament's `$navigationIcon`: what the resource is (`post`, `page`, `media`, `comment`, `users`, `settings`, or a name of the app's own), not a CSS class. The admin theme maps the name to its icon. Defaults to the theme's generic resource icon.
 /// - `#[ignite(navigation_create_item = false)]`: leaves the create link out of the resource's navigation group. Defaults to `true`: the entry's group lists a link to the create page, for a user who may create a record.
 /// - `#[ignite(navigation_create_label = "Add New Post")]`: the label of that create link. Defaults to `"Add new"`.
@@ -666,6 +668,8 @@ struct Navigation {
     group: Option<String>,
     sort: Option<i32>,
     parent_item: Option<String>,
+    parent_items: Option<Vec<String>>,
+    register: Option<bool>,
     icon: Option<String>,
     create_item: Option<bool>,
     create_label: Option<String>,
@@ -686,6 +690,12 @@ impl Navigation {
         let parent_item = self.parent_item.as_ref().map(|parent| {
             quote! { const NAVIGATION_PARENT_ITEM: ::core::option::Option<&'static str> = ::core::option::Option::Some(#parent); }
         });
+        let parent_items = self.parent_items.as_ref().map(|parents| {
+            quote! { const NAVIGATION_PARENT_ITEMS: &'static [&'static str] = &[#(#parents),*]; }
+        });
+        let register = self.register.map(|listed| {
+            quote! { const SHOULD_REGISTER_NAVIGATION: bool = #listed; }
+        });
         let icon = self.icon.as_ref().map(|icon| {
             quote! { const NAVIGATION_ICON: ::core::option::Option<&'static str> = ::core::option::Option::Some(#icon); }
         });
@@ -695,7 +705,7 @@ impl Navigation {
         let create_label = self.create_label.as_ref().map(|label| {
             quote! { const NAVIGATION_CREATE_LABEL: &'static str = #label; }
         });
-        quote! { #label #group #sort #parent_item #icon #create_item #create_label }
+        quote! { #label #group #sort #parent_item #parent_items #register #icon #create_item #create_label }
     }
 }
 
@@ -815,6 +825,28 @@ fn struct_attrs(input: &DeriveInput) -> syn::Result<StructAttrs> {
             } else if meta.path.is_ident("navigation_parent_item") {
                 navigation.parent_item = Some(meta.value()?.parse::<LitStr>()?.value());
                 Ok(())
+            } else if meta.path.is_ident("navigation_parent_items") {
+                let list = meta.value()?.parse::<syn::ExprArray>()?;
+                let mut parents = Vec::new();
+                for element in &list.elems {
+                    match element {
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(parent),
+                            ..
+                        }) => parents.push(parent.value()),
+                        other => {
+                            return Err(syn::Error::new_spanned(
+                                other,
+                                "expected a string: the parent entry's label or slug",
+                            ))
+                        }
+                    }
+                }
+                navigation.parent_items = Some(parents);
+                Ok(())
+            } else if meta.path.is_ident("should_register_navigation") {
+                navigation.register = Some(meta.value()?.parse::<syn::LitBool>()?.value);
+                Ok(())
             } else if meta.path.is_ident("navigation_create_item") {
                 navigation.create_item = Some(meta.value()?.parse::<syn::LitBool>()?.value);
                 Ok(())
@@ -865,7 +897,7 @@ fn struct_attrs(input: &DeriveInput) -> syn::Result<StructAttrs> {
                 Ok(())
             } else {
                 Err(meta.error(
-                    "unknown ignite attribute on the struct; expected `table`, `title`, `singular`, `latest_records`, `navigation_label`, `navigation_group`, `navigation_sort`, `navigation_parent_item`, `navigation_icon`, `navigation_create_item`, `navigation_create_label`, `conditions`, `form_layout`, `tabs`, `default_active_tab`, `badges`, `tab_counts_follow_search`, `hide_empty_tabs`, `row_actions` or `hide_default_delete_when`",
+                    "unknown ignite attribute on the struct; expected `table`, `title`, `singular`, `latest_records`, `navigation_label`, `navigation_group`, `navigation_sort`, `navigation_parent_item`, `navigation_parent_items`, `should_register_navigation`, `navigation_icon`, `navigation_create_item`, `navigation_create_label`, `conditions`, `form_layout`, `tabs`, `default_active_tab`, `badges`, `tab_counts_follow_search`, `hide_empty_tabs`, `row_actions` or `hide_default_delete_when`",
                 ))
             }
         })?;

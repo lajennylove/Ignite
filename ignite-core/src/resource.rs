@@ -15,6 +15,21 @@ use crate::policy::ActingUser;
 use crate::query::{ListQuery, Page};
 use crate::widget::{LatestRecords, Stat, StatWidget};
 
+/// The navigation parents of a resource: `parent` (its `NAVIGATION_PARENT_ITEM`), then
+/// `more` (its `NAVIGATION_PARENT_ITEMS`), in order, each once, without blank names.
+pub fn navigation_parents<'a>(
+    parent: Option<&'a str>,
+    more: impl IntoIterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let mut parents: Vec<&str> = Vec::new();
+    for name in parent.into_iter().chain(more) {
+        if !name.trim().is_empty() && !parents.contains(&name) {
+            parents.push(name);
+        }
+    }
+    parents
+}
+
 /// Checks at compile time that `table` is `expected`. The derive uses it to check that the
 /// `table` attribute names the same table as the Orbit model's `TABLE`.
 pub const fn table_name_is(table: &str, expected: &str) -> bool {
@@ -72,6 +87,20 @@ pub trait IgniteResource: Send + Sync + 'static {
     /// entry whose parent is not in the sidebar (unknown, or one the user may not see) is not
     /// listed. The default, `None`, lists the resource as an entry of its own.
     const NAVIGATION_PARENT_ITEM: Option<&'static str> = None;
+    /// More navigation entries the resource is listed under, each by its label or slug, as
+    /// [`NAVIGATION_PARENT_ITEM`](Self::NAVIGATION_PARENT_ITEM) names one: the entry is
+    /// listed under each of these parents that the sidebar shows, as a WordPress taxonomy's
+    /// screen is listed under every post type it is attached to. Filament takes one parent
+    /// item; this is Ignite's addition, and it keeps Filament's rule that a parent is in the
+    /// same navigation group. The parents are [`NAVIGATION_PARENT_ITEM`](Self::NAVIGATION_PARENT_ITEM)
+    /// first, then these, in order, each once. An entry none of whose parents the sidebar
+    /// shows is not listed. The default, none, keeps the single parent (or none).
+    const NAVIGATION_PARENT_ITEMS: &'static [&'static str] = &[];
+    /// Whether the resource has a navigation entry, as Filament's `$shouldRegisterNavigation`
+    /// (and WordPress's `show_in_menu => false`). `false` leaves the entry out of the sidebar,
+    /// and with it the entries listed only under it; the resource's pages still answer, so
+    /// guard them with its policy. The default, `true`, lists it.
+    const SHOULD_REGISTER_NAVIGATION: bool = true;
     /// The name of the resource's navigation icon, as Filament's `$navigationIcon`: a name
     /// that says what the resource is, such as `"post"`, `"page"`, `"media"`, `"comment"`,
     /// `"users"` or `"settings"`, or a name of the app's own, such as a custom post type's
