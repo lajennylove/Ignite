@@ -24,7 +24,7 @@ use rocket::tokio::io::AsyncReadExt;
 use rocket::{get, post, routes, FromForm, Route, State};
 use serde_json::Value;
 
-use ignite_core::structure::structured_input;
+use ignite_core::structure::{structured_input, without_sub_fields};
 
 use crate::authz::Action;
 
@@ -1595,6 +1595,8 @@ async fn create(
         .conditions()
         .with_defaults(resource.fields(), session.acting_user(), &form);
     let hidden = hidden_fields(&resource, Operation::Create, None, &session, &form);
+    // A sub-field hidden in its row is not saved, whatever the request sent for it.
+    let form = without_sub_fields(resource.fields(), &form, &hidden);
     // A disabled field is not saved, as in Filament: it is left out as a hidden one is.
     let skipped = skipped_fields(&hidden, &resource, Operation::Create, None, &session, &form);
 
@@ -1805,6 +1807,7 @@ async fn update(
     let record = authorize_record(db, &session, &resource, id, Action::Update).await?;
     refuse_read_only(resource.as_ref(), &record, &session)?;
     let hidden = hidden_fields(&resource, Operation::Edit, Some(&record), &session, &form);
+    let form = without_sub_fields(resource.fields(), &form, &hidden);
     let skipped = skipped_fields(
         &hidden,
         &resource,
@@ -2172,6 +2175,7 @@ fn form_view(
             errors,
             choices,
             ops_url: &target.live_url,
+            hidden,
         },
     );
     for field in &mut fields {
@@ -2308,7 +2312,9 @@ fn slug_locks(
 }
 
 /// The fields of `resource` that its conditions hide on the form for `operation`, editing
-/// `record`, whose fields hold `form`.
+/// `record`, whose fields hold `form`: the names of the hidden fields, and the dotted paths of
+/// the sub-fields hidden in their rows (`FieldConditions::hidden_sub_fields`), such as
+/// `fields.0.choices`. A field name has no dot, so the two never meet.
 fn hidden_fields(
     resource: &Arc<dyn Erased>,
     operation: Operation,
@@ -2316,13 +2322,23 @@ fn hidden_fields(
     session: &AdminUser,
     form: &FormInput,
 ) -> BTreeSet<String> {
-    resource.conditions().hidden_fields(
+    let conditions = resource.conditions();
+    let record = record.and_then(Value::as_object);
+    let mut hidden = conditions.hidden_fields(
         resource.fields(),
         operation,
-        record.and_then(Value::as_object),
+        record,
         session.acting_user(),
         form,
-    )
+    );
+    hidden.extend(conditions.hidden_sub_fields(
+        resource.fields(),
+        operation,
+        record,
+        session.acting_user(),
+        form,
+    ));
+    hidden
 }
 
 /// The fields of `resource` disabled on the form for `operation`, editing `record`, whose

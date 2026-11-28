@@ -6,6 +6,7 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use ignite_core::structure::with_hidden_sub_fields;
 use ignite_core::{
     ActingUser, ColumnBadges, ColumnDef, Database, FieldConditions, FieldDef, FieldErrors,
     FieldKindDef, FormContext, FormInput, FormLayout, IgniteResource, LatestRecords, ListFilter,
@@ -357,7 +358,11 @@ impl<R: IgniteResource> Erased for Adapter<R> {
         hidden: &BTreeSet<String>,
     ) -> Result<Result<Value, FieldErrors>, Error> {
         let form = form.without(hidden.iter().map(String::as_str));
-        let validated = shown_errors(R::validate(&form), hidden, R::SLUG)?;
+        let validated = shown_errors(
+            with_hidden_sub_fields(hidden, || R::validate(&form)),
+            hidden,
+            R::SLUG,
+        )?;
         match checked::<R>(db, user, &shown(&self.fields, hidden), &form, validated).await? {
             Ok(input) => match R::create_for(db, user, input).await {
                 Ok(record) => to_json(record).map(Ok),
@@ -379,7 +384,11 @@ impl<R: IgniteResource> Erased for Adapter<R> {
             .parse::<i64>()
             .map_err(|_| Error::NotFound { table: R::SLUG })?;
         let form = form.without(hidden.iter().map(String::as_str));
-        let validated = shown_errors(R::validate_update(&form), hidden, R::SLUG)?;
+        let validated = shown_errors(
+            with_hidden_sub_fields(hidden, || R::validate_update(&form)),
+            hidden,
+            R::SLUG,
+        )?;
         match checked::<R>(db, user, &shown(&self.fields, hidden), &form, validated).await? {
             Ok(input) => match R::update_for(db, user, id, input).await {
                 Ok(record) => to_json(record).map(Ok),
@@ -737,11 +746,14 @@ impl RuntimeAdapter {
         creating: bool,
         hidden: &BTreeSet<String>,
     ) -> Result<Result<Row, FieldErrors>, Error> {
-        let validated = if creating {
-            self.0.validate_shown(form, hidden)
-        } else {
-            self.0.validate_update_shown(form, hidden)
-        };
+        // A sub-field hidden in its row (a dotted path in `hidden`) is not checked or kept.
+        let validated = with_hidden_sub_fields(hidden, || {
+            if creating {
+                self.0.validate_shown(form, hidden)
+            } else {
+                self.0.validate_update_shown(form, hidden)
+            }
+        });
         let operation = if creating {
             ignite_core::Operation::Create
         } else {

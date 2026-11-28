@@ -1774,6 +1774,9 @@ pub(crate) struct StructureContext<'a> {
     pub(crate) errors: &'a FieldErrors,
     pub(crate) choices: &'a FormChoices,
     pub(crate) ops_url: &'a str,
+    /// The dotted paths of the sub-fields hidden in their rows, such as `fields.0.choices`,
+    /// which are not rendered (`FieldConditions::hidden_sub_fields`).
+    pub(crate) hidden: &'a BTreeSet<String>,
 }
 
 /// Marks each structured field of `views` (the views of `fields`, by name) to render as rows
@@ -1984,6 +1987,9 @@ fn sub_field_parts(
     let mut run: Vec<FieldView> = Vec::new();
     for field in fields {
         let at = place.child(&field.name, Some(&field.name));
+        if context.hidden.contains(&at.path) {
+            continue;
+        }
         let value = values.get(&field.name).unwrap_or(&Value::Null);
         if is_structured(&field.kind) {
             if !run.is_empty() {

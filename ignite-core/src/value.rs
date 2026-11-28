@@ -7,6 +7,9 @@
 //! its dotted path, such as `members.0.name`, so the form shows it under the row's input (see
 //! [`structure`](crate::structure)).
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value};
 
 use crate::field as check;
@@ -297,6 +300,35 @@ fn block_row(
     )
 }
 
+thread_local! {
+    /// The dotted paths of the sub-fields the checks on this thread skip, while
+    /// [`with_hidden_sub_fields`] runs.
+    static HIDDEN_SUB_FIELDS: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// Runs `f` with the sub-fields at `paths` (dotted value paths, such as `fields.0.choices`)
+/// hidden: the value checks of this thread skip them, a required one included, and leave them
+/// out of the checked value. The paths that are not dotted are ignored.
+pub(crate) fn with_hidden_sub_fields<T>(paths: &BTreeSet<String>, f: impl FnOnce() -> T) -> T {
+    struct Restore(BTreeSet<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let earlier = std::mem::take(&mut self.0);
+            HIDDEN_SUB_FIELDS.with(|hidden| *hidden.borrow_mut() = earlier);
+        }
+    }
+    let nested: BTreeSet<String> = paths.iter().filter(|p| p.contains('.')).cloned().collect();
+    let earlier =
+        HIDDEN_SUB_FIELDS.with(|hidden| std::mem::replace(&mut *hidden.borrow_mut(), nested));
+    let _restore = Restore(earlier);
+    f()
+}
+
+/// Whether the sub-field at the dotted path `key` is hidden (see [`with_hidden_sub_fields`]).
+fn is_hidden(key: &str) -> bool {
+    HIDDEN_SUB_FIELDS.with(|hidden| hidden.borrow().contains(key))
+}
+
 /// Checks the values of `fields` in `values`, keyed by sub-field name, and returns them as
 /// they are stored. A key that is not a sub-field is dropped. A sub-field that is missing is
 /// left out, unless it is required. Each sub-field's error is recorded under its path, and the
@@ -311,6 +343,10 @@ fn values_of(
     let mut first = None;
     for field in fields {
         let field_at = at.child(&field.name, Some(&field.name));
+        // A sub-field its row's conditions hide is neither checked nor kept.
+        if is_hidden(&field_at.key) {
+            continue;
+        }
         let result = match values.get(&field.name) {
             Some(value) => nested(field, value, &field_at, errors).map(Some),
             None if field.required && field.kind != FieldKindDef::Checkbox => {

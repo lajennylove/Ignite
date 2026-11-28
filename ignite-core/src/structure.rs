@@ -17,7 +17,7 @@
 //! `groups.rules` for the repeater `rules` inside each row of `groups`, as Filament's state
 //! path without the item keys.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
@@ -310,6 +310,72 @@ fn rows(base: &str, form: &FormInput) -> Vec<String> {
     });
     keys.dedup();
     keys
+}
+
+/// Runs `f`, a check of a submitted form, with the sub-fields at `paths` hidden: the dotted
+/// paths of their values, as [`FieldConditions::hidden_sub_fields`](crate::FieldConditions::hidden_sub_fields)
+/// gives them, such as `fields.0.choices`. The checks of structured values that `f` runs on
+/// this thread ([`Field::check_value_in`](crate::Field::check_value_in),
+/// [`RegisteredResource::validate_shown`](crate::RegisteredResource::validate_shown) and the
+/// others) skip those sub-fields, a required one included, and leave them out of the checked
+/// value, as a hidden field is not validated or saved in Filament. Paths that are not dotted
+/// (the names of top-level fields) are ignored. The panel calls it around a resource's
+/// validation.
+pub fn with_hidden_sub_fields<T>(paths: &BTreeSet<String>, f: impl FnOnce() -> T) -> T {
+    crate::value::with_hidden_sub_fields(paths, f)
+}
+
+/// `form` without the sub-fields at `paths` (dotted value paths, such as `fields.0.choices` or
+/// `content.0.data.style`) in the JSON values of the structured fields of `fields`, as if the
+/// form had not sent them. Paths that are not dotted are ignored.
+pub fn without_sub_fields(
+    fields: &[FieldDef],
+    form: &FormInput,
+    paths: &BTreeSet<String>,
+) -> FormInput {
+    let mut values = form.clone();
+    for field in fields.iter().filter(|f| is_structured(&f.kind)) {
+        let prefix = format!("{}.", field.name);
+        let inside: Vec<&str> = paths
+            .iter()
+            .filter_map(|path| path.strip_prefix(&prefix))
+            .collect();
+        if inside.is_empty() {
+            continue;
+        }
+        let Some(mut value) = form
+            .get(&field.name)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        else {
+            continue;
+        };
+        for path in inside {
+            remove_path(&mut value, &path.split('.').collect::<Vec<_>>());
+        }
+        values.insert(field.name.clone(), value.to_string());
+    }
+    values
+}
+
+/// Removes the value at `segments` (keys and row numbers) inside `value`, if it is there.
+fn remove_path(value: &mut Value, segments: &[&str]) {
+    let Some((first, rest)) = segments.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
+        if let Some(object) = value.as_object_mut() {
+            object.remove(*first);
+        }
+        return;
+    }
+    let inner = match value {
+        Value::Array(rows) => first.parse::<usize>().ok().and_then(|i| rows.get_mut(i)),
+        Value::Object(object) => object.get_mut(*first),
+        _ => None,
+    };
+    if let Some(inner) = inner {
+        remove_path(inner, rest);
+    }
 }
 
 /// `form`, with the button `operation` applied to the structured fields of `fields`, as

@@ -213,6 +213,15 @@ RuntimeResource::new("posts", "Posts", "Post", PostData)
     .visible("featured", |form| form.user().can("posts.feature"));
 ```
 
+A sub-field of a repeater row, a group or a flexible content block can show or hide by the other values of its own row, as Filament's `$get` inside a repeater is scoped to the item (https://filamentphp.com/docs/4.x/forms/repeater). The condition is keyed by the sub-field's path without row numbers (`"fields.choices"`; a block's sub-field adds the block name, `"content.hero.style"`), runs once per row, and its `get` and `checked` read the row; `"../../name"` reads a field around the repeater, as Filament's `$get('../../name')`. A sub-field hidden in its row is not rendered, not checked and not saved: it is left out of the row's JSON.
+
+```rust
+RuntimeResource::new("field-groups", "Field groups", "Field group", GroupData)
+    .field(fields) // a repeater with the sub-fields `type` and `choices`
+    .live("fields.type")
+    .visible("fields.choices", |row| row.get("type") == Some("select"));
+```
+
 A static resource returns the same `FieldConditions` from `IgniteResource::conditions`, and the derive takes `#[ignite(conditions = post_conditions)]`, a `fn() -> FieldConditions`. The panel removes a hidden field from the form before `validate`, so a field that may be hidden must be one `validate` accepts as missing, such as an `Option` field of the derive.
 
 ### Form layout

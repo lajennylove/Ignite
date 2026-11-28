@@ -13,6 +13,14 @@
 //! the browser: the panel's script sends the form to the server, which runs the conditions on
 //! the new values and returns the fields to show.
 //!
+//! A condition on a sub-field of a repeater, group or flexible content field is keyed by the
+//! sub-field's path without row numbers, such as `"fields.choices"` for the sub-field `choices`
+//! of each row of the repeater `fields` (a flexible content block's sub-field adds the block's
+//! name: `"content.hero.style"`). It runs once per row, and its [`FormContext::get`] reads the
+//! row's own values, as Filament's `$get` is scoped to the repeater item; `get("../../name")`
+//! reads the field `name` around the repeater, as Filament's `$get('../../name')`. A sub-field
+//! that is hidden in its row is not rendered, not checked and not saved.
+//!
 //! A field can also have a default value on the create form, as Filament's `default()`: see
 //! [`FieldConditions::default_value`].
 //!
@@ -63,6 +71,8 @@ pub struct FormContext<'a> {
     record: Option<&'a Row>,
     user: &'a ActingUser,
     values: &'a FormInput,
+    /// The context around a repeater row or group whose sub-fields this context is for.
+    parent: Option<&'a FormContext<'a>>,
 }
 
 impl<'a> FormContext<'a> {
@@ -79,6 +89,21 @@ impl<'a> FormContext<'a> {
             record,
             user,
             values,
+            parent: None,
+        }
+    }
+
+    /// The context of the sub-fields of a repeater row, a flexible content block or a group,
+    /// whose values are `values`, inside the context `parent`: the operation, the record and the
+    /// user are `parent`'s, and [`get`](Self::get) reads `values`, as Filament's `$get` is
+    /// scoped to the repeater item. `get("../../name")` reads `name` in `parent`.
+    pub fn row(parent: &'a FormContext<'a>, values: &'a FormInput) -> Self {
+        FormContext {
+            operation: parent.operation,
+            record: parent.record,
+            user: parent.user,
+            values,
+            parent: Some(parent),
         }
     }
 
@@ -102,13 +127,25 @@ impl<'a> FormContext<'a> {
     /// user has typed or chosen, or `None` when it is blank. When the form is first shown it
     /// is the stored value. A field that is itself hidden gives its stored value, never one a
     /// request sent for it. The value is not checked.
+    ///
+    /// In the context of a repeater row (see [`row`](Self::row)), `name` is a sibling in the
+    /// row, and a sibling hidden in its row reads as blank; `"../../name"` reads `name` around
+    /// the repeater, as Filament's `$get('../../name')`. A structured field's value is its JSON
+    /// text.
     pub fn get(&self, name: &str) -> Option<&'a str> {
-        self.values.get(name)
+        match (name.strip_prefix("../../"), self.parent) {
+            (Some(outer), Some(parent)) => parent.get(outer),
+            _ => self.values.get(name),
+        }
     }
 
-    /// Whether the checkbox `name` is ticked. See [`FormInput::checkbox`].
+    /// Whether the checkbox `name` is ticked. See [`FormInput::checkbox`]. `"../../name"`
+    /// reads around a repeater row, as [`get`](Self::get) does.
     pub fn checked(&self, name: &str) -> bool {
-        self.values.checkbox(name)
+        match (name.strip_prefix("../../"), self.parent) {
+            (Some(outer), Some(parent)) => parent.checked(outer),
+            _ => self.values.checkbox(name),
+        }
     }
 }
 
@@ -433,6 +470,140 @@ impl FieldConditions {
         }
         state
     }
+
+    /// The sub-fields of the repeaters, groups and flexible content of `fields` that their
+    /// conditions hide in their own row, by the dotted path of their value, such as
+    /// `fields.0.choices` (a block's: `content.0.data.style`), on the form for `operation`,
+    /// editing `record`, for `user`, whose fields hold `values` (a structured field's value as
+    /// JSON text). A condition is keyed by the sub-field's path without row numbers
+    /// (`fields.choices`) and reads its row's values (see [`FormContext::row`]); a sibling the
+    /// row hides reads as blank. The panel leaves these sub-fields out of the form and out of
+    /// the saved value.
+    pub fn hidden_sub_fields(
+        &self,
+        fields: &[FieldDef],
+        operation: Operation,
+        record: Option<&Row>,
+        user: &ActingUser,
+        values: &FormInput,
+    ) -> BTreeSet<String> {
+        let mut hidden = BTreeSet::new();
+        if !self
+            .hidden
+            .keys()
+            .chain(self.visible.keys())
+            .any(|key| key.contains('.'))
+        {
+            return hidden;
+        }
+        let form = FormContext::new(operation, record, user, values);
+        for field in fields
+            .iter()
+            .filter(|f| crate::structure::is_structured(&f.kind))
+        {
+            let Some(value) = values
+                .get(&field.name)
+                .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            else {
+                continue;
+            };
+            self.hidden_in(
+                &field.kind,
+                &field.name,
+                &field.name,
+                &value,
+                &form,
+                &mut hidden,
+            );
+        }
+        hidden
+    }
+
+    /// Adds to `hidden` the hidden sub-fields inside `value`, a value of `kind` at the dotted
+    /// path `path`, whose conditions are keyed under `schema`.
+    fn hidden_in(
+        &self,
+        kind: &crate::FieldKindDef,
+        path: &str,
+        schema: &str,
+        value: &Value,
+        form: &FormContext<'_>,
+        hidden: &mut BTreeSet<String>,
+    ) {
+        use crate::FieldKindDef as Kind;
+        match kind {
+            Kind::Repeater(fields) => {
+                for (index, row) in value.as_array().into_iter().flatten().enumerate() {
+                    if let Some(row) = row.as_object() {
+                        let at = format!("{path}.{index}");
+                        self.hidden_in_row(fields, row, &at, schema, form, hidden);
+                    }
+                }
+            }
+            Kind::FlexibleContent(blocks) => {
+                for (index, row) in value.as_array().into_iter().flatten().enumerate() {
+                    let block = row
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .and_then(|name| blocks.iter().find(|b| b.name == name));
+                    let (Some(block), Some(data)) =
+                        (block, row.get("data").and_then(Value::as_object))
+                    else {
+                        continue;
+                    };
+                    let at = format!("{path}.{index}.data");
+                    let schema = format!("{schema}.{}", block.name);
+                    self.hidden_in_row(&block.fields, data, &at, &schema, form, hidden);
+                }
+            }
+            Kind::Group(fields) | Kind::Clone(fields) => {
+                if let Some(values) = value.as_object() {
+                    self.hidden_in_row(fields, values, path, schema, form, hidden);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Adds to `hidden` the sub-fields of one row (or group), holding `values`, at `path`.
+    fn hidden_in_row(
+        &self,
+        fields: &[FieldDef],
+        values: &serde_json::Map<String, Value>,
+        path: &str,
+        schema: &str,
+        form: &FormContext<'_>,
+        hidden: &mut BTreeSet<String>,
+    ) {
+        let all = row_form(values);
+        let mut hidden_here: BTreeSet<String> = BTreeSet::new();
+        for _ in 0..=fields.len() {
+            let state = all.without(hidden_here.iter().map(String::as_str));
+            let row = FormContext::row(form, &state);
+            let next: BTreeSet<String> = fields
+                .iter()
+                .filter(|field| !self.is_shown(&format!("{schema}.{}", field.name), &row))
+                .map(|field| field.name.clone())
+                .collect();
+            if next == hidden_here {
+                break;
+            }
+            hidden_here = next;
+        }
+        let state = all.without(hidden_here.iter().map(String::as_str));
+        let row = FormContext::row(form, &state);
+        for field in fields {
+            let at = format!("{path}.{}", field.name);
+            if hidden_here.contains(&field.name) {
+                hidden.insert(at);
+                continue;
+            }
+            if let Some(value) = values.get(&field.name) {
+                let inner = format!("{schema}.{}", field.name);
+                self.hidden_in(&field.kind, &at, &inner, value, &row, hidden);
+            }
+        }
+    }
 }
 
 /// A JSON value as a form sends it: `true` as `on`, text as it is, a number or a structured
@@ -444,6 +615,16 @@ fn form_text(value: &Value) -> Option<String> {
         Value::String(text) => Some(text.clone()),
         other => Some(other.to_string()),
     }
+}
+
+/// The values of a repeater row or group as form values, for its sub-fields' conditions.
+fn row_form(values: &serde_json::Map<String, Value>) -> FormInput {
+    FormInput::new(
+        values
+            .iter()
+            .filter_map(|(name, value)| form_text(value).map(|text| (name.clone(), text)))
+            .collect(),
+    )
 }
 
 /// `values`, with each field of `hidden` holding its stored value in `record` instead, or no
@@ -622,6 +803,85 @@ mod tests {
         assert!(
             !saved.has("featured"),
             "an unticked checkbox stays unticked"
+        );
+    }
+
+    #[test]
+    fn a_row_condition_reads_its_row_and_the_form_around_it() {
+        let conditions = FieldConditions::new()
+            .visible("fields.choices", |row| row.get("type") == Some("select"))
+            .visible("fields.note", |row| row.get("../../mode") == Some("expert"));
+        let repeater = FieldDef {
+            name: "fields".into(),
+            label: "Fields".into(),
+            kind: FieldKindDef::Repeater(vec![field("type"), field("choices"), field("note")]),
+            required: false,
+        };
+        let user = user();
+        let values = form(&[
+            ("mode", "simple"),
+            (
+                "fields",
+                r#"[{"type":"select"},{"type":"text","choices":"x"}]"#,
+            ),
+        ]);
+        let hidden = conditions.hidden_sub_fields(
+            std::slice::from_ref(&repeater),
+            Operation::Create,
+            None,
+            &user,
+            &values,
+        );
+        assert_eq!(
+            hidden,
+            BTreeSet::from([
+                "fields.0.note".into(),
+                "fields.1.choices".into(),
+                "fields.1.note".into()
+            ])
+        );
+        let pruned = crate::structure::without_sub_fields(&[repeater], &values, &hidden);
+        assert_eq!(
+            pruned.get("fields"),
+            Some(r#"[{"type":"select"},{"type":"text"}]"#)
+        );
+    }
+
+    #[test]
+    fn a_block_condition_is_keyed_by_the_block_and_reads_the_block_row() {
+        let conditions =
+            FieldConditions::new().visible("content.hero.style", |row| row.checked("styled"));
+        let content = FieldDef {
+            name: "content".into(),
+            label: "Content".into(),
+            kind: FieldKindDef::FlexibleContent(vec![crate::runtime_resource::BlockDef {
+                name: "hero".into(),
+                label: "Hero".into(),
+                fields: vec![field("styled"), field("style")],
+            }]),
+            required: false,
+        };
+        let user = user();
+        let values = form(&[(
+            "content",
+            r#"[{"type":"hero","data":{"styled":true,"style":"a"}},{"type":"hero","data":{"style":"b"}}]"#,
+        )]);
+        let hidden = conditions.hidden_sub_fields(
+            std::slice::from_ref(&content),
+            Operation::Edit,
+            None,
+            &user,
+            &values,
+        );
+        assert_eq!(hidden, BTreeSet::from(["content.1.data.style".into()]));
+        let pruned = crate::structure::without_sub_fields(&[content], &values, &hidden);
+        let pruned: Value = serde_json::from_str(pruned.get("content").unwrap()).unwrap();
+        assert_eq!(
+            pruned,
+            serde_json::json!([
+                {"type": "hero", "data": {"styled": true, "style": "a"}},
+                {"type": "hero", "data": {}}
+            ])
         );
     }
 }

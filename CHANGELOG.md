@@ -21,8 +21,25 @@ All notable changes to Ignite are listed here. The format follows
   blank, and an unticked checkbox sends nothing, so it saves `false` whatever its default. The
   edit form always shows the stored value. `FieldConditions::default_form`, `with_defaults` and
   `has_default` are what the panel calls. A field with no default renders and saves as before.
+- Conditions on the sub-fields of a repeater row, a flexible content block or a group, as
+  Filament's `visible(fn (Get $get) => ...)` inside a repeater, whose `$get` is scoped to the item
+  and reaches the form with `$get('../../name')` (https://filamentphp.com/docs/4.x/forms/repeater),
+  and as Laravel's `sometimes('channels.*.address', ..., fn ($input, $item) => ...)`
+  (https://laravel.com/docs/12.x/validation#complex-conditional-array-validation): `visible`,
+  `hidden`, `visible_on` and `hidden_on` take the sub-field's path without row numbers, such as
+  `"fields.choices"` (a block's sub-field adds the block: `"content.hero.style"`). The rule runs
+  once per row with `FormContext::row`, whose `get` and `checked` read the row's own values and
+  `"../../name"` the values around it. A sub-field hidden in its row is not rendered, not
+  checked (a required one included) and not saved: it is left out of the row's JSON whatever
+  the request sends, as a hidden field is. Make the sibling `live("fields.type")` so a change
+  shows the row again. New: `FieldConditions::hidden_sub_fields`,
+  `structure::without_sub_fields` and `structure::with_hidden_sub_fields` (the panel runs a
+  resource's validation inside it, so its value checks skip the hidden sub-fields).
 
 ### Changed
+- **Behaviour change (only for a resource that already declared one):** a `visible` or
+  `hidden` condition keyed by a dotted path was ignored until now; it now applies to that
+  sub-field in each row, as above. Conditions keyed by a field name work as before.
 - `orbit-orm` 0.4.1.
 - **Behaviour change:** the admin panel runs on SQLite and PostgreSQL as well as MySQL and
   MariaDB, as Laravel runs one app on each (https://laravel.com/docs/12.x/database). Until now
