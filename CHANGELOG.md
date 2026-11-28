@@ -7,6 +7,17 @@ All notable changes to Ignite are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Bulk actions on list screens, as Filament's `BulkAction` in `toolbarActions()`
+  (https://filamentphp.com/docs/4.x/tables/actions, "Bulk actions") and WordPress's "Bulk actions"
+  select: `RuntimeResource::bulk_action(BulkAction::make(name))`, `IgniteResource::bulk_actions` and
+  `#[ignite(bulk_actions = path)]`. A `BulkAction` has `label`, `authorize(ActionAbility)`,
+  `hidden` and `visible` rules per record, an `action` run for each selected record (the same
+  handler as a row action), and `success_notification_title`, where `:count` is the number of
+  records. A list that declares bulk actions shows a checkbox column with a select-all box and a
+  select of the actions with an Apply button above the table; the form posts to
+  `{mount}/{slug}/bulk`. The panel checks the ability on the resource, then each record's query,
+  policy and rule, and a refused record is reported ("2 of 4 records processed.") while the others
+  still run. A list with no bulk actions renders as before.
 - Default values on the create form, as Filament's `default()`
   (https://filamentphp.com/docs/4.x/forms/overview, "Setting the default value of a field":
   "defaults are used on the Create page, not the Edit page"): `FieldConditions::default_value(field,

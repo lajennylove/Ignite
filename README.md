@@ -274,6 +274,27 @@ The derive takes `#[ignite(tab_counts_follow_search = true)]` and `#[ignite(hide
 
 `Ignite::unsaved_changes_alerts()`, as Filament's panel option of the same name, asks "Are you sure you want to leave? Without saving, everything is going to be lost." when the user leaves a create or edit form they changed and did not save. It is off by default, as in Filament.
 
+### Bulk actions
+
+A list can have bulk actions, as Filament's `BulkAction` in `toolbarActions()`, and the select of WordPress's "Bulk actions". Declare them with `RuntimeResource::bulk_action(BulkAction::make("trash")...)`, or `IgniteResource::bulk_actions` (`#[ignite(bulk_actions = path)]`). A list that declares none looks as before. One that does shows a checkbox on each row, with a select-all box in the header, and a select above the table with the declared actions and an Apply button. Each action has a `label`, an `authorize(ActionAbility::Update | Delete)` (update by default), an optional per-record `hidden` or `visible` rule, an `action` that runs for each selected record, and a `success_notification_title`, where `:count` is the number of records, as in Filament's translations:
+
+```rust
+RuntimeResource::new("posts", "Posts", "Post", PostData)
+    .bulk_action(
+        BulkAction::make("trash")
+            .label("Move to Trash")
+            .authorize(ActionAbility::Delete)
+            .hidden(|row| row.get("status") == Some(&json!("trash")))
+            .action(|db, user, id, record| Box::pin(async move {
+                trash(db, id).await?;
+                Ok(Ok(())) // or Ok(Err("This post is locked.".into())) to refuse this record
+            }))
+            .success_notification_title("Moved :count posts to the Trash."),
+    )
+```
+
+The form posts the action's name and the selected ids to `{mount}/{slug}/bulk`, with the CSRF token. The panel checks the ability on the resource (403, and nothing runs), then, for each record, what a row action checks: the user's query finds it, the resource's policy allows the ability on it, and the action is not hidden for it. A record that fails, or whose handler answers `Ok(Err(message))`, is reported and the others still run: the list shows "2 of 4 records processed." with the reasons, as WordPress's "N of M updated"; when every record is done it shows the success message. An unknown action is a 404. The list shows only the actions the user holds the ability for, and no checkboxes when there is none.
+
 ## Brand and navigation
 
 The panel's brand and its sidebar are options of the panel and of each resource, as Filament's panel and resources set them. They are compiled into the panel's views, so they work in a release build too; an app does not copy the views to change them.
