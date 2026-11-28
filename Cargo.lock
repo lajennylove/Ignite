@@ -1332,9 +1332,9 @@ dependencies = [
 
 [[package]]
 name = "orbit-orm"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f87ba72ef90aef312017c508c36c5253f6e117660c37b573275dfcf11a9ac842"
+checksum = "862bee8db040adfe35e73c48bcd44fb2d0b70c56ef417751256a6d556fb528d2"
 dependencies = [
  "chrono",
  "orbit-macros",

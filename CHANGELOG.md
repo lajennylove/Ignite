@@ -7,6 +7,7 @@ All notable changes to Ignite are listed here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `orbit-orm` 0.4.1.
 - **Behaviour change:** the admin panel runs on SQLite and PostgreSQL as well as MySQL and
   MariaDB, as Laravel runs one app on each (https://laravel.com/docs/12.x/database). Until now
   the panel was supported on MySQL and MariaDB only: its runtime queries (role grants, the

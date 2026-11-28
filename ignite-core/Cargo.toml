@@ -7,7 +7,7 @@ repository = "https://github.com/lajennylove/Ignite"
 edition = "2021"
 
 [dependencies]
-orbit-orm = "0.4.0"
+orbit-orm = "0.4.1"
 serde = { version = "1", features = ["derive"] }
 ignite-macros = { version = "0.6.8", path = "../ignite-macros" }
 argon2 = "0.5"
