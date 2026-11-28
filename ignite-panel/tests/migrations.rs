@@ -414,8 +414,7 @@ fn create_user(url: &str, email: &str) -> (i32, String) {
 /// `ignite migrate` applies every migration, then nothing, and `ignite migrate:rollback`
 /// reverts them, on the database at `url`, which `db` is connected to. `ignite
 /// migrate:status` follows along, and `ignite user create` is refused until the migrations
-/// have run. Creating the user afterwards is checked on MySQL only, where the panel's runtime
-/// SQL runs.
+/// have run, and creates the user once they have, on every database.
 fn cli_migrate_and_roll_back(rt: &Runtime, db: &Database, url: &str) {
     rt.block_on(clean(db));
 
@@ -436,11 +435,26 @@ fn cli_migrate_and_roll_back(rt: &Runtime, db: &Database, url: &str) {
         assert!(rt.block_on(table_exists(db, table)), "{table} exists");
     }
     assert_cli_status(url, "Applied");
-    if db.driver() == Driver::MySql {
-        let (code, out) = create_user(url, "cli-user@example.test");
+    let (code, out) = create_user(url, "cli-user@example.test");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Created user #"), "{out}");
+    // Giving the role twice holds it once (Laravel's `insertOrIgnore` on each database).
+    for _ in 0..2 {
+        let (code, out) = ignite(
+            url,
+            &[
+                "user",
+                "role",
+                "add",
+                "cli-user@example.test",
+                "super-admin",
+            ],
+        );
         assert_eq!(code, 0, "{out}");
-        assert!(out.contains("Created user #"), "{out}");
     }
+    let (code, out) = ignite(url, &["user", "roles", "cli-user@example.test"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out.matches("super-admin").count(), 1, "{out}");
 
     let (code, out) = ignite(url, &["migrate:rollback"]);
     assert_eq!(code, 0, "{out}");

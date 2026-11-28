@@ -324,9 +324,7 @@ pub fn reset() -> MutexGuard<'static, ()> {
     std::env::set_var("DATABASE_URL", database_url());
     let t = test_db();
     t.exec("DROP TABLE IF EXISTS widgets");
-    t.exec(
-        "CREATE TABLE widgets (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL, price INT NOT NULL, note TEXT NULL)",
-    );
+    t.exec(widgets_table(t.db.driver()));
     t.exec("INSERT INTO widgets (name, price, note) VALUES ('Apple', 3, NULL), ('Banana', 1, 'Yellow'), ('Cherry', 2, NULL)");
 
     // Roll the panel back to nothing, then apply every migration: one batch, the same each time.
@@ -359,6 +357,23 @@ pub fn reset() -> MutexGuard<'static, ()> {
             .expect("make the test user a super-admin");
     });
     guard
+}
+
+/// The `widgets` table, for the database the tests run on.
+fn widgets_table(driver: orbit_orm::Driver) -> &'static str {
+    match driver {
+        orbit_orm::Driver::MySql => {
+            "CREATE TABLE widgets (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL, price INT NOT NULL, note TEXT NULL)"
+        }
+        #[cfg(feature = "postgres")]
+        orbit_orm::Driver::Postgres => {
+            "CREATE TABLE widgets (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL, price INT NOT NULL, note TEXT NULL)"
+        }
+        #[cfg(feature = "sqlite")]
+        orbit_orm::Driver::Sqlite => {
+            "CREATE TABLE widgets (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(255) NOT NULL, price INT NOT NULL, note TEXT NULL)"
+        }
+    }
 }
 
 pub fn count_widgets() -> i64 {
