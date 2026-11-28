@@ -9,7 +9,7 @@
 //! failure, so the table holds only live windows.
 
 use chrono::{Duration, NaiveDateTime, Utc};
-use orbit_orm::{raw, Database, Error, Executor, Model, Operator, OrbitModel};
+use orbit_orm::{raw, Database, Driver, Error, Executor, Model, Operator, OrbitModel};
 
 /// The failed attempts allowed per key (an email and an IP) in one window.
 pub(crate) const LIMIT: i64 = 5;
@@ -74,10 +74,7 @@ pub(crate) async fn record_failure(db: &Database, key: &str) -> Result<(), Error
     let cutoff = now - Duration::seconds(WINDOW_SECONDS);
     raw::execute(
         db,
-        "INSERT INTO login_throttles (throttle_key, hits, window_start) VALUES (?, 1, ?) \
-         ON DUPLICATE KEY UPDATE \
-         hits = IF(window_start < ?, 1, hits + 1), \
-         window_start = IF(window_start < ?, ?, window_start)",
+        record_failure_sql(db.driver()),
         &[
             key.into(),
             now.into(),
@@ -89,6 +86,32 @@ pub(crate) async fn record_failure(db: &Database, key: &str) -> Result<(), Error
     .await?;
     prune(db, cutoff).await?;
     Ok(())
+}
+
+/// The upsert that counts a failure: a new key starts at 1, and a key whose window has ended
+/// (it started before the cutoff) starts again at 1 from now. The binds are the key, now, the
+/// cutoff, the cutoff and now. It is Laravel's `upsert` (<https://laravel.com/docs/12.x/queries#upserts>),
+/// whose grammars write `on duplicate key update` on MySQL and MariaDB and
+/// `on conflict (...) do update set` on SQLite and PostgreSQL. MySQL assigns left to right, so
+/// its second `IF` reads the window before the update, as the `SET` of the others does.
+fn record_failure_sql(driver: Driver) -> &'static str {
+    match driver {
+        Driver::MySql => {
+            "INSERT INTO login_throttles (throttle_key, hits, window_start) VALUES (?, 1, ?) \
+             ON DUPLICATE KEY UPDATE \
+             hits = IF(window_start < ?, 1, hits + 1), \
+             window_start = IF(window_start < ?, ?, window_start)"
+        }
+        #[cfg(any(feature = "postgres", feature = "sqlite"))]
+        _ => {
+            "INSERT INTO login_throttles (throttle_key, hits, window_start) VALUES (?, 1, ?) \
+             ON CONFLICT (throttle_key) DO UPDATE SET \
+             hits = CASE WHEN login_throttles.window_start < ? THEN 1 \
+             ELSE login_throttles.hits + 1 END, \
+             window_start = CASE WHEN login_throttles.window_start < ? THEN ? \
+             ELSE login_throttles.window_start END"
+        }
+    }
 }
 
 /// Deletes the rows whose window started before `cutoff`, which have ended. Uses the

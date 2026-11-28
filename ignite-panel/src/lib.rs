@@ -27,6 +27,7 @@ mod routes;
 pub mod screens;
 mod session;
 mod sessions;
+mod sql;
 pub mod theme;
 mod throttle;
 pub mod users;

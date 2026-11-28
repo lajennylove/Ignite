@@ -327,12 +327,11 @@ pub async fn set_avatar(db: &Database, id: i64, mime: &str, data: &[u8]) -> Resu
     let saved = db
         .transaction(async |tx| {
             let earlier = avatar_path(&mut *tx, id).await?;
-            UserAvatar::query()
-                .replace(
-                    &mut *tx,
-                    &[("user_id", id.into()), ("path", path.as_str().into())],
-                )
-                .await?;
+            crate::sql::replace::<UserAvatar>(
+                &mut *tx,
+                &[("user_id", id.into()), ("path", path.as_str().into())],
+            )
+            .await?;
             User::query()
                 .where_eq("id", id)
                 .update(&mut *tx, &[("avatar_mime", mime.into())])

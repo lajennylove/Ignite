@@ -222,7 +222,7 @@ impl Ignite {
     pub fn new() -> Self {
         crate::load_env();
         let database_url = std::env::var("DATABASE_URL")
-            .expect("DATABASE_URL must be set to a mysql:// URL for the Ignite panel");
+            .expect("DATABASE_URL must be set to the database URL for the Ignite panel");
         // Debug builds render the embedded views unless a directory overrides them.
         // The override is read here and checked when the fairing is built, so a
         // builder call to `views_dir` can still replace it.

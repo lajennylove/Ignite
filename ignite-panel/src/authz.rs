@@ -21,9 +21,10 @@ use std::fmt;
 use std::sync::Arc;
 
 use ignite_core::{ActingUser, Row};
-use orbit_orm::{raw, Database, Error, Executor, Model, OrbitModel};
+use orbit_orm::{raw, Database, Driver, Error, Executor, Model, OrbitModel, Value};
 
 use crate::erased::Erased;
+use crate::sql;
 use crate::users;
 
 /// The role that passes every check, as Filament Shield's super admin does.
@@ -218,18 +219,30 @@ pub(crate) async fn load(db: &Database, user_id: i64) -> Result<Abilities, Error
 /// Makes sure each ability has a row in `permissions`. Running it again changes nothing.
 /// The panel calls it when the app starts, so a grant can name any of its abilities.
 pub(crate) async fn register(db: &Database, names: &[String]) -> Result<(), Error> {
+    let sql = register_sql(db.driver());
     db.transaction(async |tx| {
         for name in names {
-            raw::execute(
-                &mut *tx,
-                "INSERT INTO permissions (name) VALUES (?) ON DUPLICATE KEY UPDATE name = name",
-                &[name.as_str().into()],
-            )
-            .await?;
+            raw::execute(&mut *tx, &sql, &[name.as_str().into()]).await?;
         }
         Ok::<(), Error>(())
     })
     .await
+}
+
+/// The insert of one permission that does nothing when the name exists. MySQL and MariaDB keep
+/// the statement the panel has always run there (it ignores only the duplicate name); the other
+/// databases use [`sql::insert_or_ignore`], Laravel's `insertOrIgnore`.
+fn register_sql(driver: Driver) -> String {
+    match driver {
+        Driver::MySql => {
+            "INSERT INTO permissions (name) VALUES (?) ON DUPLICATE KEY UPDATE name = name"
+                .to_string()
+        }
+        #[cfg(feature = "postgres")]
+        Driver::Postgres => sql::insert_or_ignore(driver, "permissions", &["name"]),
+        #[cfg(feature = "sqlite")]
+        Driver::Sqlite => sql::insert_or_ignore(driver, "permissions", &["name"]),
+    }
 }
 
 /// Registers the abilities when the app starts. A failure is logged and the app still starts,
@@ -303,6 +316,20 @@ impl From<Error> for AuthzError {
     }
 }
 
+/// Locks the role rows where `column` is `value` until the transaction ends, so two changes
+/// to the super-admins cannot both pass their count. Orbit writes the lock for the database:
+/// `FOR UPDATE` on MySQL, MariaDB and PostgreSQL, and nothing on SQLite, which has no row
+/// locks and serialises its writers, as Laravel's `lockForUpdate` does on SQLite.
+async fn lock_role<'a>(db: impl Executor<'a>, column: &str, value: Value) -> Result<(), Error> {
+    RoleRow::query()
+        .where_eq(column, value)
+        .select(&["id"])
+        .for_update()
+        .get_as::<(i64,)>(db)
+        .await?;
+    Ok(())
+}
+
 async fn role_id<'a>(db: impl Executor<'a>, name: &str) -> Result<Option<i64>, Error> {
     Ok(RoleRow::query()
         .where_eq("name", name)
@@ -347,24 +374,20 @@ pub async fn grant_permission(
              its permissions, then try again"
         ))
     })?;
-    raw::execute(
-        db,
-        "INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES (?, ?)",
-        &[role_row.into(), permission_row.into()],
-    )
-    .await?;
+    let sql = sql::insert_or_ignore(
+        db.driver(),
+        "role_permission",
+        &["role_id", "permission_id"],
+    );
+    raw::execute(db, &sql, &[role_row.into(), permission_row.into()]).await?;
     Ok(())
 }
 
 /// Gives the user with `email` the role `role`. Giving a role twice changes nothing.
 pub async fn assign_role(db: &Database, email: &str, role: &str) -> Result<(), AuthzError> {
     let (user_row, role_row) = user_and_role(db, email, role).await?;
-    raw::execute(
-        db,
-        "INSERT IGNORE INTO role_user (user_id, role_id) VALUES (?, ?)",
-        &[user_row.into(), role_row.into()],
-    )
-    .await?;
+    let sql = sql::insert_or_ignore(db.driver(), "role_user", &["user_id", "role_id"]);
+    raw::execute(db, &sql, &[user_row.into(), role_row.into()]).await?;
     Ok(())
 }
 
@@ -374,12 +397,7 @@ pub async fn remove_role(db: &Database, email: &str, role: &str) -> Result<bool,
     let (user_row, role_row) = user_and_role(db, email, role).await?;
     db.transaction(async |tx| {
         // Locking the role row serializes two removals, so both cannot pass the count.
-        raw::execute(
-            &mut *tx,
-            "SELECT id FROM roles WHERE id = ? FOR UPDATE",
-            &[role_row.into()],
-        )
-        .await?;
+        lock_role(&mut *tx, "id", role_row.into()).await?;
         let holds: Vec<(i64,)> = raw::fetch_all(
             &mut *tx,
             "SELECT role_id AS id FROM role_user WHERE user_id = ? AND role_id = ?",
@@ -430,12 +448,7 @@ pub async fn disable_user(db: &Database, email: &str) -> Result<bool, AuthzError
     }
     db.transaction(async |tx| {
         // The same lock as `remove_role`, so two changes to the super-admins cannot both pass.
-        raw::execute(
-            &mut *tx,
-            "SELECT id FROM roles WHERE name = ? FOR UPDATE",
-            &[SUPER_ADMIN.into()],
-        )
-        .await?;
+        lock_role(&mut *tx, "name", SUPER_ADMIN.into()).await?;
         if is_super_admin(&mut *tx, user.id).await?
             && enabled_super_admins_besides(&mut *tx, user.id).await? == 0
         {
@@ -456,12 +469,7 @@ pub async fn delete_user(db: &Database, email: &str) -> Result<(), AuthzError> {
         .transaction(async |tx| {
             // The same lock as `remove_role`, so two changes to the super-admins cannot both
             // pass. Orbit's lock is portable: SQLite has no row locks, so it is left out there.
-            RoleRow::query()
-                .where_eq("name", SUPER_ADMIN)
-                .select(&["id"])
-                .for_update()
-                .get_as::<(i64,)>(&mut *tx)
-                .await?;
+            lock_role(&mut *tx, "name", SUPER_ADMIN.into()).await?;
             if user.disabled_at.is_none()
                 && is_super_admin(&mut *tx, user.id).await?
                 && enabled_super_admins_besides(&mut *tx, user.id).await? == 0
@@ -604,13 +612,13 @@ pub async fn sync_role_permissions(
             &[role_row.into()],
         )
         .await?;
+        let sql = sql::insert_or_ignore(
+            tx.driver(),
+            "role_permission",
+            &["role_id", "permission_id"],
+        );
         for id in &ids {
-            raw::execute(
-                &mut *tx,
-                "INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES (?, ?)",
-                &[role_row.into(), (*id).into()],
-            )
-            .await?;
+            raw::execute(&mut *tx, &sql, &[role_row.into(), (*id).into()]).await?;
         }
         Ok::<(), Error>(())
     })
@@ -698,12 +706,7 @@ pub async fn sync_user_roles(
     let keeps_super_admin = roles.iter().any(|role| role == SUPER_ADMIN);
     db.transaction(async |tx| {
         // The same lock as `remove_role`, so two changes to the super-admins cannot both pass.
-        raw::execute(
-            &mut *tx,
-            "SELECT id FROM roles WHERE name = ? FOR UPDATE",
-            &[SUPER_ADMIN.into()],
-        )
-        .await?;
+        lock_role(&mut *tx, "name", SUPER_ADMIN.into()).await?;
         if !keeps_super_admin
             && is_super_admin(&mut *tx, user_id).await?
             && enabled_super_admins_besides(&mut *tx, user_id).await? == 0
@@ -716,13 +719,9 @@ pub async fn sync_user_roles(
             &[user_id.into()],
         )
         .await?;
+        let sql = sql::insert_or_ignore(tx.driver(), "role_user", &["user_id", "role_id"]);
         for id in &ids {
-            raw::execute(
-                &mut *tx,
-                "INSERT IGNORE INTO role_user (user_id, role_id) VALUES (?, ?)",
-                &[user_id.into(), (*id).into()],
-            )
-            .await?;
+            raw::execute(&mut *tx, &sql, &[user_id.into(), (*id).into()]).await?;
         }
         Ok(())
     })

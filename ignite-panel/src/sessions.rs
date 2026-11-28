@@ -5,7 +5,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chrono::{Duration, NaiveDateTime, Utc};
-use orbit_orm::{Database, Error, Executor, Model, Operator, OrbitModel};
+use orbit_orm::{raw, Database, Error, Executor, Model, Operator, OrbitModel};
 use rand_core::{OsRng, RngCore};
 
 /// A row of the `sessions` table. See `src/migrations/create_sessions.rs`.
@@ -37,17 +37,19 @@ pub(crate) async fn create(db: &Database, user_id: i64) -> Result<String, Error>
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     let id = URL_SAFE_NO_PAD.encode(bytes);
-    Session::query()
-        .insert(
-            db,
-            &[
-                ("id", id.as_str().into()),
-                ("user_id", user_id.into()),
-                ("expires_at", (now + Duration::hours(LIFETIME_HOURS)).into()),
-                ("created_at", now.into()),
-            ],
-        )
-        .await?;
+    // A raw insert, not the builder's: the builder reads back an integer id, which PostgreSQL
+    // returns with `RETURNING`, and a session's id is text.
+    raw::execute(
+        db,
+        "INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+        &[
+            id.as_str().into(),
+            user_id.into(),
+            (now + Duration::hours(LIFETIME_HOURS)).into(),
+            now.into(),
+        ],
+    )
+    .await?;
     Ok(id)
 }
 

@@ -37,6 +37,7 @@ use serde_json::{json, Value};
 use crate::authz::{self, AuthzError, SUPER_ADMIN};
 use crate::profile::MIN_PASSWORD_CHARS;
 use crate::roles::role_label;
+use crate::sql;
 use crate::{sessions, users};
 
 /// The slug of the Users screen.
@@ -696,12 +697,15 @@ impl RolesData {
 impl RuntimeData for RolesData {
     fn list<'a>(&'a self, db: &'a Database, query: &'a ListQuery) -> RuntimeFuture<'a, Page<Row>> {
         Box::pin(async move {
-            let (filter, binds): (&str, Vec<OrbitValue>) = match &query.search {
+            let (filter, binds): (String, Vec<OrbitValue>) = match &query.search {
                 Some(text) => (
-                    " WHERE roles.name LIKE ?",
+                    format!(
+                        " WHERE {}",
+                        sql::like_without_case(db.driver(), "roles.name")
+                    ),
                     vec![format!("%{}%", escape_like(text)).into()],
                 ),
-                None => ("", Vec::new()),
+                None => (String::new(), Vec::new()),
             };
             let total: i64 =
                 raw::fetch_scalar(db, &format!("SELECT COUNT(*) FROM roles{filter}"), &binds)

@@ -92,16 +92,15 @@ async fn issue(db: &Database, email: &str) -> Result<Option<Issued>, Error> {
 
         let token = random_token();
         let hash = users::hash_password(&token).map_err(hash_error)?;
-        PasswordResetToken::query()
-            .replace(
-                &mut *tx,
-                &[
-                    ("email", email.into()),
-                    ("token", hash.as_str().into()),
-                    ("created_at", now.into()),
-                ],
-            )
-            .await?;
+        crate::sql::replace::<PasswordResetToken>(
+            &mut *tx,
+            &[
+                ("email", email.into()),
+                ("token", hash.as_str().into()),
+                ("created_at", now.into()),
+            ],
+        )
+        .await?;
         // Links older than the expiry can never work again, so the table keeps none of them.
         PasswordResetToken::query()
             .where_op(
