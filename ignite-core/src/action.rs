@@ -400,8 +400,9 @@ impl BulkAction {
     }
 
     /// The message shown when the action ran on every selected record, as Filament's
-    /// `successNotificationTitle()`. `:count` is replaced by the number of records, as in
-    /// Filament's translations: "Changed roles for :count users.". The default is none.
+    /// `successNotificationTitle()`. `:count` is replaced by the number of records, as a Laravel
+    /// translation's `:count` (Filament takes a closure here): "Changed roles for :count users.".
+    /// The default is none.
     pub fn success_notification_title(mut self, title: impl Into<String>) -> Self {
         self.success = Some(title.into());
         self

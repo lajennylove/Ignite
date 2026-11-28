@@ -276,7 +276,7 @@ The derive takes `#[ignite(tab_counts_follow_search = true)]` and `#[ignite(hide
 
 ### Bulk actions
 
-A list can have bulk actions, as Filament's `BulkAction` in `toolbarActions()`, and the select of WordPress's "Bulk actions". Declare them with `RuntimeResource::bulk_action(BulkAction::make("trash")...)`, or `IgniteResource::bulk_actions` (`#[ignite(bulk_actions = path)]`). A list that declares none looks as before. One that does shows a checkbox on each row, with a select-all box in the header, and a select above the table with the declared actions and an Apply button. Each action has a `label`, an `authorize(ActionAbility::Update | Delete)` (update by default), an optional per-record `hidden` or `visible` rule, an `action` that runs for each selected record, and a `success_notification_title`, where `:count` is the number of records, as in Filament's translations:
+A list can have bulk actions, as Filament's `BulkAction` in `toolbarActions()`, and the select of WordPress's "Bulk actions". Declare them with `RuntimeResource::bulk_action(BulkAction::make("trash")...)`, or `IgniteResource::bulk_actions` (`#[ignite(bulk_actions = path)]`). A list that declares none looks as before. One that does shows a checkbox on each row, with a select-all box in the header, and a select above the table with the declared actions and an Apply button. Each action has a `label`, an `authorize(ActionAbility::Update | Delete)` (update by default), an optional per-record `hidden` or `visible` rule, an `action` that runs for each selected record, and a `success_notification_title`, where `:count` is the number of records, as a Laravel translation's `:count` (Filament takes a closure instead):
 
 ```rust
 RuntimeResource::new("posts", "Posts", "Post", PostData)

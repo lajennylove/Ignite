@@ -2,7 +2,8 @@
 //! runs one app on each (https://laravel.com/docs/12.x/database). On each, the panel mounts,
 //! registers its permissions (twice, as two starts do), creates a user, gives roles and
 //! permissions again without a duplicate (Laravel's `insertOrIgnore`), counts failed sign-ins
-//! (an upsert), searches the Roles screen, and adds a user through the Users screen.
+//! (an upsert), searches the Roles screen, adds a user through the Users screen, and runs a bulk
+//! action that changes the role of two ticked users.
 //!
 //! The databases come from the environment only: `DATABASE_URL` (MySQL or MariaDB, as the other
 //! tests), `IGNITE_TEST_POSTGRES_URL` and `IGNITE_TEST_SQLITE_URL`. The PostgreSQL and SQLite
@@ -11,7 +12,12 @@
 
 mod common;
 
+use common::memory::Memory;
 use common::{database_url, ensure_secret, with_token, LOCK};
+use ignite_core::{
+    register_runtime, unregister_runtime, BulkAction, ColumnDef, FieldDef, FieldKindDef,
+    RuntimeResource,
+};
 use ignite_panel::authz::{self, SUPER_ADMIN};
 use ignite_panel::{migrate, rollback, users, Ignite, RecordingMailer, Role};
 use orbit_orm::{raw, Database, Driver, Value};
@@ -75,6 +81,42 @@ fn the_panel_works_on(url: &str, driver: Option<Driver>) {
         while !rollback(&db).await.expect("rollback").is_empty() {}
         migrate(&db).await.expect("migrate");
     });
+
+    // A resource of users whose bulk action changes the role of the ticked ones, through the
+    // database the panel runs on, as Mission Control's "Change role to Editor".
+    let rows = Memory::default();
+    let _ = unregister_runtime("bulk-users");
+    register_runtime(
+        RuntimeResource::new("bulk-users", "Bulk users", "Bulk user", rows.clone())
+            .field(FieldDef {
+                name: "email".into(),
+                label: "Email".into(),
+                kind: FieldKindDef::Email,
+                required: true,
+            })
+            .column(ColumnDef {
+                key: "email".into(),
+                label: "Email".into(),
+                sortable: false,
+                searchable: false,
+            })
+            .bulk_action(
+                BulkAction::make("make_editor")
+                    .label("Change role to Editor")
+                    .action(|db, _, _, record| {
+                        let email = record["email"].as_str().unwrap_or_default().to_string();
+                        Box::pin(async move {
+                            match authz::assign_role(db, &email, "editor").await {
+                                Ok(_) => Ok(Ok(())),
+                                Err(authz::AuthzError::Database(error)) => Err(error),
+                                Err(other) => Ok(Err(other.to_string())),
+                            }
+                        })
+                    })
+                    .success_notification_title("Changed roles for :count users."),
+            ),
+    )
+    .expect("register the bulk resource");
 
     // A user, created as `ignite user create` creates one, made a super-admin twice.
     let user = rt
@@ -184,6 +226,48 @@ fn the_panel_works_on(url: &str, driver: Option<Driver>) {
         .block_on(authz::user_roles(&db, "grace@example.test"))
         .unwrap()
         .is_empty());
+
+    // The bulk action runs on the database, for each ticked user, and the list says how many.
+    let grace = count(
+        &rt,
+        &db,
+        "SELECT id FROM users WHERE email = 'grace@example.test'",
+        &[],
+    );
+    for (id, email) in [(id, EMAIL), (grace, "grace@example.test")] {
+        rows.0.lock().unwrap().push(
+            serde_json::json!({"id": id, "email": email})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+    }
+    let listing = get(&client, "/admin/bulk-users");
+    assert!(
+        listing.contains("data-ig-select-all"),
+        "the checkbox column"
+    );
+    assert!(listing.contains(r#"<option value="make_editor">Change role to Editor</option>"#));
+    let response = client
+        .post("/admin/bulk-users/bulk")
+        .header(ContentType::Form)
+        .body(with_token(
+            &client,
+            &format!("bulk_action=make_editor&ids%5B%5D={id}&ids%5B%5D={grace}"),
+        ))
+        .dispatch();
+    assert_eq!(response.status(), Status::SeeOther);
+    drop(response);
+    for email in [EMAIL, "grace@example.test"] {
+        assert!(
+            rt.block_on(authz::user_roles(&db, email))
+                .unwrap()
+                .contains(&"editor".to_string()),
+            "{email} became an editor"
+        );
+    }
+    assert!(get(&client, "/admin/bulk-users").contains("Changed roles for 2 users."));
+    unregister_runtime("bulk-users").expect("unregister");
 
     // A profile picture saved twice is one row (a `REPLACE`, or an upsert on PostgreSQL).
     for _ in 0..2 {
