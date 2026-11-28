@@ -287,6 +287,176 @@ impl RowAction {
     }
 }
 
+/// One action on the records the user ticked in a resource's list, as Filament's
+/// `BulkAction::make($name)` in `toolbarActions()`. The list shows a checkbox on each row and a
+/// select of the bulk actions above the table, with an Apply button, as WordPress's "Bulk
+/// actions". See the [module](self) documentation of the row actions for the handler.
+///
+/// ```ignore
+/// RuntimeResource::new("posts", "Posts", "Post", PostData)
+///     .bulk_action(
+///         BulkAction::make("trash")
+///             .label("Move to Trash")
+///             .authorize(ActionAbility::Delete)
+///             .hidden(|row| row.get("status") == Some(&json!("trash")))
+///             .action(|db, user, id, record| Box::pin(async move {
+///                 trash(db, id).await?;
+///                 Ok(Ok(()))
+///             }))
+///             .success_notification_title("Moved :count posts to the Trash."),
+///     )
+/// ```
+///
+/// The form posts at `{mount}/{slug}/bulk`, with the CSRF token, the action's name
+/// (`bulk_action`) and the ids of the ticked records (`ids[]`). The panel checks the token and
+/// the user's ability on the resource ([`authorize`](Self::authorize): update by default, or
+/// delete), then, for each record, that the user's query finds it, that the resource's policy
+/// allows the ability on it, and that the action is not hidden for it, and runs the handler.
+/// A record that fails any of these, or whose handler refuses with `Ok(Err(message))`, is
+/// reported and the others still run, as WordPress's "N of M updated".
+#[derive(Clone)]
+pub struct BulkAction {
+    name: String,
+    label: Option<String>,
+    handler: Option<Handler>,
+    rules: Vec<Rule>,
+    ability: ActionAbility,
+    success: Option<String>,
+}
+
+impl fmt::Debug for BulkAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BulkAction")
+            .field("name", &self.name)
+            .field("label", &self.label)
+            .field("posts", &self.handler.is_some())
+            .field("rules", &self.rules.len())
+            .field("ability", &self.ability)
+            .field("success", &self.success)
+            .finish()
+    }
+}
+
+impl BulkAction {
+    /// An action named `name`, as Filament's `BulkAction::make('trash')`. The name is the value
+    /// the select posts, so it should be a slug. Its label defaults to the name made readable,
+    /// as [`RowAction::make`]'s.
+    pub fn make(name: impl Into<String>) -> Self {
+        BulkAction {
+            name: name.into(),
+            label: None,
+            handler: None,
+            rules: Vec::new(),
+            ability: ActionAbility::Update,
+            success: None,
+        }
+    }
+
+    /// The option's text in the select, as Filament's `label()`.
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// The task run for each selected record, as Filament's `action()`: the database, the
+    /// signed-in user, the record's id and the record, answering `Ok(Ok(()))` when done,
+    /// `Ok(Err(message))` to refuse that record, or `Err(error)` for a database error (that
+    /// record is reported as failed). Write it as `|db, user, id, record| Box::pin(async move { ... })`.
+    pub fn action<F>(mut self, handler: F) -> Self
+    where
+        F: for<'a> Fn(
+                &'a Database,
+                &'a ActingUser,
+                i64,
+                &'a Row,
+            ) -> RuntimeFuture<'a, ActionResult>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.handler = Some(Arc::new(handler));
+        self
+    }
+
+    /// Runs the action only on the records for which `rule` holds, as Filament's `visible()`
+    /// with a `$record` closure. A selected record for which it does not hold is skipped and
+    /// reported. Several rules must all hold.
+    pub fn visible(mut self, rule: impl Fn(&Row) -> bool + Send + Sync + 'static) -> Self {
+        self.rules.push(Arc::new(rule));
+        self
+    }
+
+    /// Skips the records for which `rule` holds, as Filament's `hidden()`.
+    pub fn hidden(mut self, rule: impl Fn(&Row) -> bool + Send + Sync + 'static) -> Self {
+        self.rules.push(Arc::new(move |row: &Row| !rule(row)));
+        self
+    }
+
+    /// The ability the action needs on the resource and on each record, as Filament's
+    /// `authorize('update')` or `authorize('delete')`. The default is [`ActionAbility::Update`].
+    pub fn authorize(mut self, ability: ActionAbility) -> Self {
+        self.ability = ability;
+        self
+    }
+
+    /// The message shown when the action ran on every selected record, as Filament's
+    /// `successNotificationTitle()`. `:count` is replaced by the number of records, as in
+    /// Filament's translations: "Changed roles for :count users.". The default is none.
+    pub fn success_notification_title(mut self, title: impl Into<String>) -> Self {
+        self.success = Some(title.into());
+        self
+    }
+
+    /// The action's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The option's text: the label, or the name made readable.
+    pub fn get_label(&self) -> String {
+        match &self.label {
+            Some(label) => label.clone(),
+            None => RowAction::make(self.name.clone()).get_label(),
+        }
+    }
+
+    /// Whether the action has a handler. An action without one is not listed and not run.
+    pub fn is_runnable(&self) -> bool {
+        self.handler.is_some()
+    }
+
+    /// The ability the action needs.
+    pub fn ability(&self) -> ActionAbility {
+        self.ability
+    }
+
+    /// Whether the action may run on `record`: every visibility rule holds.
+    pub fn is_visible(&self, record: &Row) -> bool {
+        self.rules.iter().all(|rule| rule(record))
+    }
+
+    /// The success message for `count` records, if set.
+    pub fn success_message(&self, count: usize) -> Option<String> {
+        self.success
+            .as_ref()
+            .map(|title| title.replace(":count", &count.to_string()))
+    }
+
+    /// Runs the handler on the record `id`. An action without a handler answers `Ok(Err(..))`.
+    pub async fn run(
+        &self,
+        db: &Database,
+        user: &ActingUser,
+        id: i64,
+        record: &Row,
+    ) -> Result<ActionResult, orbit_orm::Error> {
+        match &self.handler {
+            Some(handler) => handler(db, user, id, record).await,
+            None => Ok(Err("This action has no handler.".to_string())),
+        }
+    }
+}
+
 /// `template` with each `{key}` replaced by the record's value for `key`, percent-encoded but
 /// for the URL's unreserved characters.
 fn fill(template: &str, record: &Row) -> String {
@@ -357,6 +527,20 @@ mod tests {
         assert!(action.is_visible(&row(json!({"status": "trash"}))));
         assert!(!action.is_visible(&row(json!({"status": "publish"}))));
         assert!(!action.is_visible(&row(json!({"status": "trash", "locked": true}))));
+    }
+
+    #[test]
+    fn a_bulk_action_has_a_label_a_rule_and_a_count_message() {
+        let action = BulkAction::make("move_to_trash")
+            .hidden(|row| row.get("status") == Some(&json!("trash")))
+            .success_notification_title("Moved :count posts.");
+        assert_eq!(action.get_label(), "Move to trash");
+        assert_eq!(BulkAction::make("x").label("Trash").get_label(), "Trash");
+        assert!(action.is_visible(&row(json!({"status": "draft"}))));
+        assert!(!action.is_visible(&row(json!({"status": "trash"}))));
+        assert_eq!(action.success_message(3).as_deref(), Some("Moved 3 posts."));
+        assert_eq!(BulkAction::make("x").success_message(3), None);
+        assert!(!action.is_runnable());
     }
 
     #[test]

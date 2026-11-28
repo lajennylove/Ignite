@@ -22,7 +22,7 @@ pub mod structure;
 mod value;
 pub mod widget;
 
-pub use action::{ActionAbility, ActionResult, RowAction, DEFAULT_CONFIRMATION};
+pub use action::{ActionAbility, ActionResult, BulkAction, RowAction, DEFAULT_CONFIRMATION};
 pub use condition::{FieldConditions, FormContext, Operation};
 pub use editor::{editor_script, register_editor};
 pub use field::{Block, Column, Field, FieldKind};

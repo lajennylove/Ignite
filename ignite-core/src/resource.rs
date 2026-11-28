@@ -5,7 +5,7 @@ use std::future::Future;
 use orbit_orm::{Database, Error};
 use serde::Serialize;
 
-use crate::action::RowAction;
+use crate::action::{BulkAction, RowAction};
 use crate::condition::FieldConditions;
 use crate::field::{Column, Field};
 use crate::form::{FieldErrors, FormInput};
@@ -245,6 +245,14 @@ pub trait IgniteResource: Send + Sync + 'static {
     /// them once, when it is built. The default is none: each row has its Edit and Delete
     /// buttons only. `#[derive(IgniteResource)]` writes it for `#[ignite(row_actions = path)]`.
     fn row_actions() -> Vec<RowAction> {
+        Vec::new()
+    }
+
+    /// The actions on the records ticked in the list, as Filament's `toolbarActions()` with
+    /// `BulkAction::make()` (see [`BulkAction`]): the list shows a checkbox on each row and a
+    /// select of these actions above the table. The default is none: no checkboxes.
+    /// `#[derive(IgniteResource)]` writes it for `#[ignite(bulk_actions = path)]`.
+    fn bulk_actions() -> Vec<BulkAction> {
         Vec::new()
     }
 

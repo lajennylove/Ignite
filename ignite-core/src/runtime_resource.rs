@@ -26,7 +26,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use orbit_orm::{Database, Error};
 use serde_json::{Map, Value};
 
-use crate::action::RowAction;
+use crate::action::{BulkAction, RowAction};
 use crate::condition::{FieldConditions, FormContext, Operation};
 use crate::field::{self as check, Block, Column, Field, FieldKind};
 use crate::form::{FieldErrors, FormInput, ValidationError};
@@ -634,6 +634,9 @@ pub struct RuntimeResource {
     /// The actions on each row of the list page, in display order, as Filament's
     /// `recordActions()`. See [`RowAction`]. The default is none.
     pub row_actions: Vec<RowAction>,
+    /// The actions on the records ticked in the list, as Filament's `toolbarActions()`. See
+    /// [`BulkAction`]. The default is none: the list has no checkboxes.
+    pub bulk_actions: Vec<BulkAction>,
     /// The records whose built-in Delete button is hidden (and whose delete the panel
     /// refuses). See
     /// [`IgniteResource::hide_default_delete_when`](crate::IgniteResource::hide_default_delete_when).
@@ -696,6 +699,7 @@ impl fmt::Debug for RuntimeResource {
             .field("tab_counts_follow_search", &self.tab_counts_follow_search)
             .field("hide_empty_tabs", &self.hide_empty_tabs)
             .field("row_actions", &self.row_actions)
+            .field("bulk_actions", &self.bulk_actions)
             .field("hide_default_delete_when", &self.hide_default_delete_when)
             .field("repeaters", &self.repeaters)
             .field("read_only", &self.read_only.is_some())
@@ -741,6 +745,7 @@ impl RuntimeResource {
             tab_counts_follow_search: false,
             hide_empty_tabs: true,
             row_actions: Vec::new(),
+            bulk_actions: Vec::new(),
             hide_default_delete_when: None,
             repeaters: Repeaters::new(),
             read_only: None,
@@ -963,6 +968,13 @@ impl RuntimeResource {
     /// `recordActions()`. See [`RowAction`].
     pub fn row_action(mut self, action: RowAction) -> Self {
         self.row_actions.push(action);
+        self
+    }
+
+    /// Adds an action on the records ticked in the list, as Filament's `BulkAction::make()` in
+    /// `toolbarActions()`. See [`BulkAction`].
+    pub fn bulk_action(mut self, action: BulkAction) -> Self {
+        self.bulk_actions.push(action);
         self
     }
 
@@ -1486,6 +1498,11 @@ impl RegisteredResource {
     /// The actions on each row of the list, in display order.
     pub fn row_actions(&self) -> &[RowAction] {
         &self.resource.row_actions
+    }
+
+    /// The actions on the ticked records, in display order.
+    pub fn bulk_actions(&self) -> &[BulkAction] {
+        &self.resource.bulk_actions
     }
 
     /// The records whose built-in Delete button is hidden, if set.
