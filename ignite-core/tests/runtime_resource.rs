@@ -9,8 +9,9 @@ use std::collections::HashMap;
 
 use ignite_core::{
     register_runtime, reserve_slugs, runtime_resource, runtime_resources, unregister_runtime,
-    Column, ColumnDef, Database, Field, FieldDef, FieldKind, FieldKindDef, FormInput, ListQuery,
-    Page, Row, RuntimeData, RuntimeError, RuntimeFuture, RuntimeResource,
+    ActionAbility, BulkAction, Column, ColumnDef, Database, Field, FieldDef, FieldKind,
+    FieldKindDef, FormInput, ListQuery, Page, Row, RuntimeData, RuntimeError, RuntimeFuture,
+    RuntimeResource,
 };
 use serde_json::{json, Value};
 
@@ -383,5 +384,32 @@ fn a_field_name_may_be_64_bytes_but_not_65() {
             slug: "rt-too-long".to_string(),
             field: too_long,
         }
+    );
+}
+
+#[test]
+fn a_registered_resource_keeps_its_bulk_actions_in_order() {
+    let slug = "rt-bulk";
+    assert!(resource(slug).bulk_actions.is_empty(), "none by default");
+    register_runtime(
+        resource(slug)
+            .bulk_action(BulkAction::make("trash").label("Move to Trash"))
+            .bulk_action(
+                BulkAction::make("delete")
+                    .authorize(ActionAbility::Delete)
+                    .success_notification_title("Deleted :count posts."),
+            ),
+    )
+    .expect("register");
+    let registered = runtime_resource(slug).expect("registered");
+    unregister_runtime(slug).expect("unregister");
+    let actions = registered.bulk_actions();
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0].get_label(), "Move to Trash");
+    assert_eq!(actions[0].ability(), ActionAbility::Update);
+    assert_eq!(actions[1].ability(), ActionAbility::Delete);
+    assert_eq!(
+        actions[1].success_message(2).as_deref(),
+        Some("Deleted 2 posts.")
     );
 }
