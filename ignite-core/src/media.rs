@@ -64,3 +64,15 @@ impl Registries {
             .clone()
     }
 }
+
+/// Sets the media library of the default app, as 0.7.1 did. See
+/// [`Registries::register_media_library`](crate::Registries::register_media_library).
+pub fn register_media_library(library: impl MediaLibrary) {
+    Registries::default_app().register_media_library(library);
+}
+
+/// The media library of the default app. See
+/// [`Registries::media_library`](crate::Registries::media_library).
+pub fn media_library() -> Option<Arc<dyn MediaLibrary>> {
+    Registries::default_app().media_library()
+}

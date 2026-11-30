@@ -79,6 +79,15 @@ pub fn load_env() {
 /// mistaken call cannot add permissions for a resource that does not exist.
 pub async fn register_runtime_permissions(
     db: &Database,
+    slug: &str,
+) -> Result<(), authz::AuthzError> {
+    register_runtime_permissions_in(db, &ignite_core::Registries::default_app(), slug).await
+}
+
+/// [`register_runtime_permissions`] for the runtime resource at `slug` in the app whose
+/// registries are `registries`, such as a panel built with [`Ignite::with_registries`].
+pub async fn register_runtime_permissions_in(
+    db: &Database,
     registries: &ignite_core::Registries,
     slug: &str,
 ) -> Result<(), authz::AuthzError> {

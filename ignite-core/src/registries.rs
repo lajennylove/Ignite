@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::media::MediaLibrary;
 use crate::policy::Policy;
@@ -44,6 +44,15 @@ impl Registries {
     /// An empty set of registries, for a new app.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The default app's registries: the process-wide set that the free functions of
+    /// `ignite_core` (such as [`register_runtime`](crate::register_runtime)) act on, and that a
+    /// panel built with `Ignite::new()` serves when it takes no handle. Every call returns a
+    /// handle to the same registries.
+    pub fn default_app() -> Self {
+        static DEFAULT_APP: OnceLock<Registries> = OnceLock::new();
+        DEFAULT_APP.get_or_init(Registries::new).clone()
     }
 
     /// Whether `other` is a handle to the same registries as `self`.

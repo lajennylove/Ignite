@@ -230,6 +230,14 @@ impl Ignite {
     // `new` reads the environment and can panic, so it is not a plain default.
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
+        Self::with_registries(Registries::default_app())
+    }
+
+    /// A panel for the app whose registries are `registries`, as [`new`](Self::new) builds one
+    /// with the default app's. Two panels built with two [`Registries::new`] sets keep their
+    /// runtime resources, reserved slugs, policies, editor script and media library apart. The
+    /// same panic conditions as [`new`](Self::new) apply.
+    pub fn with_registries(registries: Registries) -> Self {
         crate::load_env();
         let database_url = std::env::var("DATABASE_URL")
             .expect("DATABASE_URL must be set to the database URL for the Ignite panel");
@@ -254,7 +262,6 @@ impl Ignite {
             );
         }
 
-        let registries = Registries::new();
         // A runtime resource cannot take the slug of one of the panel's pages.
         if let Err(error) = registries.reserve_slugs(RESERVED_SLUGS) {
             panic!("{error}: it is reserved for the panel's own routes");

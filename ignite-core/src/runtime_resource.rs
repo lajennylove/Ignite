@@ -1784,6 +1784,36 @@ impl Registries {
     }
 }
 
+/// Registers `resource` on the default app, as 0.7.1 did. See
+/// [`Registries::register_runtime`](crate::Registries::register_runtime).
+pub fn register_runtime(resource: RuntimeResource) -> Result<(), RuntimeError> {
+    crate::Registries::default_app().register_runtime(resource)
+}
+
+/// Removes the runtime resource at `slug` from the default app. See
+/// [`Registries::unregister_runtime`](crate::Registries::unregister_runtime).
+pub fn unregister_runtime(slug: &str) -> Result<(), RuntimeError> {
+    crate::Registries::default_app().unregister_runtime(slug)
+}
+
+/// The runtime resource at `slug` on the default app. See
+/// [`Registries::runtime_resource`](crate::Registries::runtime_resource).
+pub fn runtime_resource(slug: &str) -> Option<Arc<RegisteredResource>> {
+    crate::Registries::default_app().runtime_resource(slug)
+}
+
+/// The runtime resources of the default app. See
+/// [`Registries::runtime_resources`](crate::Registries::runtime_resources).
+pub fn runtime_resources() -> Vec<Arc<RegisteredResource>> {
+    crate::Registries::default_app().runtime_resources()
+}
+
+/// Reserves `slugs` on the default app, as 0.7.1 did. See
+/// [`Registries::reserve_slugs`](crate::Registries::reserve_slugs).
+pub fn reserve_slugs(slugs: &[&str]) -> Result<(), RuntimeError> {
+    crate::Registries::default_app().reserve_slugs(slugs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

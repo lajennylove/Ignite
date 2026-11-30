@@ -36,3 +36,15 @@ impl Registries {
             .clone()
     }
 }
+
+/// Sets the editor script of the default app, as 0.7.1 did. See
+/// [`Registries::register_editor`](crate::Registries::register_editor).
+pub fn register_editor(script_url: impl Into<String>) {
+    Registries::default_app().register_editor(script_url);
+}
+
+/// The editor script of the default app. See
+/// [`Registries::editor_script`](crate::Registries::editor_script).
+pub fn editor_script() -> Option<String> {
+    Registries::default_app().editor_script()
+}

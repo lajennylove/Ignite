@@ -189,7 +189,9 @@ A resource can also be defined by data while the app runs, such as a custom post
 ```rust
 use ignite_core::{ColumnDef, FieldDef, FieldKindDef, RuntimeResource};
 
-// `ignite.registries()` is the app's own set of registries: another app in the same process has its own.
+// `ignite.registries()` is the app's set of registries. A panel built with `Ignite::new()` shares the
+// default app's set with the free functions (`ignite_core::register_runtime` and the rest); a panel built
+// with `Ignite::with_registries(Registries::new())` has a set of its own, which no other app sees.
 let registries = ignite.registries();
 registries.register_runtime(
     RuntimeResource::new("books", "Books", "Book", BookData)
@@ -199,7 +201,7 @@ registries.register_runtime(
 registries.unregister_runtime("books")?;
 ```
 
-The panel serves it at `/admin/<slug>` with the same list, forms, checks and delete action as a static resource, and shows it in the navigation, from the next request on. Ignite assumes no table layout: `RuntimeData` decides where the rows live. A row needs a numeric `id`. A slug that is not valid is refused with `RuntimeError::InvalidSlug`, and a slug that a static resource, another runtime resource or a panel page (such as `login`) uses with `RuntimeError::SlugTaken`; `Registries::unregister_runtime` of a slug that is not registered returns `RuntimeError::NotRegistered`. On edit, an optional field sent blank comes to `RuntimeData::update` as `null`, and one the form did not send and a blank password are left out of the row, as for a derived resource. Call `ignite_panel::register_runtime_permissions(&db, &registries, "books").await?` right after `register_runtime` (it refuses a slug that is not registered), so its five permissions exist at once and a role can be granted them; without the call, the panel creates them on the next signed-in request. They stay when the resource is removed. A unique-index violation shows as "<label> is already taken." only when the index is named `{slug}_{field}_unique`, as for a static resource; a `RuntimeData` that stores values elsewhere should check uniqueness itself. A runtime resource has no dashboard cards or table yet.
+The panel serves it at `/admin/<slug>` with the same list, forms, checks and delete action as a static resource, and shows it in the navigation, from the next request on. Ignite assumes no table layout: `RuntimeData` decides where the rows live. A row needs a numeric `id`. A slug that is not valid is refused with `RuntimeError::InvalidSlug`, and a slug that a static resource, another runtime resource or a panel page (such as `login`) uses with `RuntimeError::SlugTaken`; `Registries::unregister_runtime` of a slug that is not registered returns `RuntimeError::NotRegistered`. On edit, an optional field sent blank comes to `RuntimeData::update` as `null`, and one the form did not send and a blank password are left out of the row, as for a derived resource. Call `ignite_panel::register_runtime_permissions(&db, "books").await?` (or `register_runtime_permissions_in(&db, &registries, "books")` for an app with its own registries) right after `register_runtime` (it refuses a slug that is not registered), so its five permissions exist at once and a role can be granted them; without the call, the panel creates them on the next signed-in request. They stay when the resource is removed. A unique-index violation shows as "<label> is already taken." only when the index is named `{slug}_{field}_unique`, as for a static resource; a `RuntimeData` that stores values elsewhere should check uniqueness itself. A runtime resource has no dashboard cards or table yet.
 
 ### Conditional fields
 

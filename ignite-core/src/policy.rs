@@ -248,6 +248,24 @@ impl Registries {
     }
 }
 
+/// Registers `policy` for the resource at `slug` on the default app, as 0.7.1 did. See
+/// [`Registries::register_policy`](crate::Registries::register_policy).
+pub fn register_policy(slug: impl Into<String>, policy: impl Policy) {
+    crate::Registries::default_app().register_policy(slug, policy);
+}
+
+/// Removes the policy of `slug` from the default app. See
+/// [`Registries::unregister_policy`](crate::Registries::unregister_policy).
+pub fn unregister_policy(slug: &str) -> bool {
+    crate::Registries::default_app().unregister_policy(slug)
+}
+
+/// The policy of `slug` on the default app. See
+/// [`Registries::policy`](crate::Registries::policy).
+pub fn policy(slug: &str) -> Option<Arc<dyn Policy>> {
+    crate::Registries::default_app().policy(slug)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
