@@ -10,7 +10,7 @@
 //!   does in `getEloquentQuery()`. A record the user's query does not find is 404.
 //! - A [`Policy`] decides each action for the user and the record, as a Laravel policy does:
 //!   `view_any`, `view`, `create`, `update` and `delete`. It is registered for a resource's
-//!   slug with [`register_policy`], as `Gate::policy` maps a model to its policy. A resource
+//!   slug with [`Registries::register_policy`], as `Gate::policy` maps a model to its policy. A resource
 //!   without a policy is decided by its abilities alone, as before.
 //!
 //! ```ignore
@@ -27,11 +27,12 @@
 //! register_policy("books", OwnBooks);
 //! ```
 
-use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::collections::BTreeSet;
+use std::sync::{Arc, PoisonError};
 
 use orbit_orm::Database;
 
+use crate::registries::Registries;
 use crate::runtime_resource::{Row, RuntimeFuture};
 
 /// The signed-in user an action is done for: the panel builds it from the session on each
@@ -145,7 +146,7 @@ impl ResourceAction {
 
 /// What a user may do with the records of one resource, decided for the user and, where there
 /// is one, the record, as a Laravel policy decides. Register it for the resource's slug with
-/// [`register_policy`]. The record is the row as the resource returns it: a
+/// [`Registries::register_policy`]. The record is the row as the resource returns it: a
 /// [`RuntimeData`](crate::RuntimeData)'s [`Row`], or a static resource's record serialized to
 /// JSON.
 ///
@@ -212,35 +213,39 @@ pub trait Policy: Send + Sync + 'static {
     }
 }
 
-/// The policies, by the slug of their resource.
-static POLICIES: RwLock<Option<HashMap<String, Arc<dyn Policy>>>> = RwLock::new(None);
+impl Registries {
+    /// Registers `policy` for the resource at `slug`, static or runtime, as Laravel's
+    /// `Gate::policy` maps a model to its policy. It takes effect from the next request on, and
+    /// replaces the policy the slug had. The slug need not be registered yet: a policy is kept
+    /// when its runtime resource is removed and registered again.
+    pub fn register_policy(&self, slug: impl Into<String>, policy: impl Policy) {
+        self.inner
+            .policies
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(slug.into(), Arc::new(policy));
+    }
 
-/// Registers `policy` for the resource at `slug`, static or runtime, as Laravel's
-/// `Gate::policy` maps a model to its policy. It takes effect from the next request on, and
-/// replaces the policy the slug had. The slug need not be registered yet: a policy is kept when
-/// its runtime resource is removed and registered again.
-pub fn register_policy(slug: impl Into<String>, policy: impl Policy) {
-    let mut guard = POLICIES.write().unwrap_or_else(PoisonError::into_inner);
-    guard
-        .get_or_insert_with(HashMap::new)
-        .insert(slug.into(), Arc::new(policy));
-}
+    /// Removes the policy of the resource at `slug`, so its abilities alone decide again.
+    /// Returns whether it had one.
+    pub fn unregister_policy(&self, slug: &str) -> bool {
+        self.inner
+            .policies
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(slug)
+            .is_some()
+    }
 
-/// Removes the policy of the resource at `slug`, so its abilities alone decide again. Returns
-/// whether it had one.
-pub fn unregister_policy(slug: &str) -> bool {
-    let mut guard = POLICIES.write().unwrap_or_else(PoisonError::into_inner);
-    guard
-        .as_mut()
-        .is_some_and(|policies| policies.remove(slug).is_some())
-}
-
-/// The policy of the resource at `slug`, if one is registered.
-pub fn policy(slug: &str) -> Option<Arc<dyn Policy>> {
-    let guard = POLICIES.read().unwrap_or_else(PoisonError::into_inner);
-    guard
-        .as_ref()
-        .and_then(|policies| policies.get(slug).cloned())
+    /// The policy of the resource at `slug`, if one is registered.
+    pub fn policy(&self, slug: &str) -> Option<Arc<dyn Policy>> {
+        self.inner
+            .policies
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(slug)
+            .cloned()
+    }
 }
 
 #[cfg(test)]
@@ -273,13 +278,15 @@ mod tests {
 
     #[test]
     fn a_policy_is_registered_replaced_and_removed_by_slug() {
-        assert!(policy("policy-unit-books").is_none());
-        register_policy("policy-unit-books", Nothing);
-        register_policy("policy-unit-books", Nothing);
-        assert!(policy("policy-unit-books").is_some());
-        assert!(policy("policy-unit-other").is_none());
-        assert!(unregister_policy("policy-unit-books"));
-        assert!(!unregister_policy("policy-unit-books"));
-        assert!(policy("policy-unit-books").is_none());
+        let registries = Registries::new();
+        assert!(registries.policy("policy-unit-books").is_none());
+        registries.register_policy("policy-unit-books", Nothing);
+        registries.register_policy("policy-unit-books", Nothing);
+        assert!(registries.policy("policy-unit-books").is_some());
+        assert!(registries.policy("policy-unit-other").is_none());
+        assert!(Registries::new().policy("policy-unit-books").is_none());
+        assert!(registries.unregister_policy("policy-unit-books"));
+        assert!(!registries.unregister_policy("policy-unit-books"));
+        assert!(registries.policy("policy-unit-books").is_none());
     }
 }

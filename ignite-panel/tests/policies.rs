@@ -12,9 +12,8 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_policy, register_runtime, unregister_policy, unregister_runtime, ActingUser,
-    ColumnDef, Database, FieldDef, FieldKindDef, ListQuery, Page, Policy, Row, RuntimeData,
-    RuntimeFuture, RuntimeResource,
+    ActingUser, ColumnDef, Database, FieldDef, FieldKindDef, ListQuery, Page, Policy, Row,
+    RuntimeData, RuntimeFuture, RuntimeResource,
 };
 use ignite_panel::authz;
 use orbit_orm::{Error as OrbitError, Model, OrbitModel, Value};
@@ -280,11 +279,9 @@ fn reset_posts() -> (std::sync::MutexGuard<'static, ()>, Client, Authors) {
         "CREATE TABLE policy_posts (id BIGINT AUTO_INCREMENT PRIMARY KEY, \
          title VARCHAR(255) NOT NULL, owner_id BIGINT NULL, status VARCHAR(20) NOT NULL)",
     );
-    let _ = unregister_runtime(SLUG);
-    register_runtime(posts()).expect("register");
-    register_policy(SLUG, PostPolicy);
+    register_posts(&registries_of(&admin), PostPolicy);
     let authors = t.run(async {
-        ignite_panel::register_runtime_permissions(&t.db, SLUG)
+        ignite_panel::register_runtime_permissions(&t.db, &registries_of(&admin), SLUG)
             .await
             .expect("permissions");
         authz::create_role(&t.db, "authors").await.expect("role");
@@ -324,18 +321,26 @@ fn reset_posts() -> (std::sync::MutexGuard<'static, ()>, Client, Authors) {
     (guard, admin, authors)
 }
 
-/// Removes the posts resource and its policy.
-fn tear_down() {
-    unregister_runtime(SLUG).expect("unregister");
-    assert!(unregister_policy(SLUG));
+/// Registers the posts resource and `policy` on an app: each app has its own registries, so
+/// every app the tests sign in on gets the same ones as the admin app of `reset_posts`.
+fn register_posts(registries: &ignite_core::Registries, policy: impl Policy + 'static) {
+    registries.register_runtime(posts()).expect("register");
+    registries.register_policy(SLUG, policy);
+}
+
+/// A session of `name` on its own app, which `register` sets up.
+fn sign_in_on(name: &str, register: impl FnOnce(&ignite_core::Registries)) -> Client {
+    let client = client_with(|ignite| {
+        register(&ignite.registries());
+        ignite
+    });
+    let email = format!("{}@example.test", name.to_lowercase());
+    common::sign_in(&client, "/admin", &email, PASSWORD);
+    client
 }
 
 fn sign_in(name: &str) -> Client {
-    signed_in_as(
-        None,
-        &format!("{}@example.test", name.to_lowercase()),
-        PASSWORD,
-    )
+    sign_in_on(name, |registries| register_posts(registries, PostPolicy))
 }
 
 fn post(client: &Client, path: &str, body: &str) -> Status {
@@ -388,8 +393,6 @@ fn an_author_lists_only_their_own_records_and_the_others_are_404() {
         Status::NotFound
     );
     assert_eq!(title_of(4).as_deref(), Some("Bob draft"), "nothing changed");
-
-    tear_down();
 }
 
 #[test]
@@ -449,8 +452,6 @@ fn a_policy_refuses_an_action_on_a_record_with_403_and_hides_its_buttons() {
         Status::SeeOther
     );
     assert_eq!(title_of(2), None);
-
-    tear_down();
 }
 
 #[test]
@@ -491,8 +492,6 @@ fn a_created_record_belongs_to_the_acting_user_and_the_choices_are_the_users() {
         authors.ann,
         "create_for made Ann the owner"
     );
-
-    tear_down();
 }
 
 #[test]
@@ -534,8 +533,6 @@ fn view_any_and_create_refused_by_the_policy_leave_the_navigation_and_answer_403
         ),
         Status::Forbidden
     );
-
-    tear_down();
 }
 
 #[test]
@@ -569,8 +566,6 @@ fn a_super_admin_passes_every_policy_and_sees_every_record() {
         Status::SeeOther
     );
     assert_eq!(title_of(3), None);
-
-    tear_down();
 }
 
 /// The widgets policy: Apple may not be deleted.
@@ -608,8 +603,7 @@ fn a_static_resource_follows_its_policy_and_without_one_its_abilities_decide() {
             .await
             .expect("assign");
     });
-    register_policy("widgets", KeepApple);
-    let wendy = signed_in_as(None, "wendy@example.test", PASSWORD);
+    let wendy = sign_in_on("Wendy", |r| r.register_policy("widgets", KeepApple));
 
     let body = wendy
         .get("/admin/widgets")
@@ -632,7 +626,7 @@ fn a_static_resource_follows_its_policy_and_without_one_its_abilities_decide() {
     );
     assert_eq!(count_widgets(), 2);
 
-    assert!(unregister_policy("widgets"));
+    assert!(registries_of(&wendy).unregister_policy("widgets"));
     assert_eq!(
         post(&wendy, "/admin/widgets/1/delete", ""),
         Status::SeeOther
@@ -675,21 +669,19 @@ impl Policy for Failing {
 #[test]
 fn a_failed_policy_is_a_server_error() {
     let (_guard, _admin, _authors) = reset_posts();
-    register_policy(SLUG, Failing);
+    registries_of(&_admin).register_policy(SLUG, Failing);
 
-    let ann = sign_in("Ann");
+    let ann = sign_in_on("Ann", |r| register_posts(r, Failing));
     assert_eq!(
         ann.get(format!("/admin/{SLUG}/2/edit")).dispatch().status(),
         Status::InternalServerError
     );
     // The list's view_any is asked on every signed-in request, so Bob's dashboard fails too.
-    let bob = sign_in("Bob");
+    let bob = sign_in_on("Bob", |r| register_posts(r, Failing));
     assert_eq!(
         bob.get("/admin").dispatch().status(),
         Status::InternalServerError
     );
-
-    tear_down();
 }
 
 /// A data source that does not depend on the user: it writes only the methods without one.

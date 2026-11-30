@@ -3,7 +3,7 @@
 //!
 //! A static resource implements [`IgniteResource`](crate::IgniteResource) and is added with
 //! `Ignite::resource`. A runtime resource is a [`RuntimeResource`] value, whose rows come from
-//! a [`RuntimeData`] the app implements, and is added with [`register_runtime`]. The panel
+//! a [`RuntimeData`] the app implements, and is added with [`Registries::register_runtime`]. The panel
 //! serves both through the same list, form and delete flows, at the same `/admin/<slug>`
 //! address, and a slug can belong to only one of them.
 //!
@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError};
 
 use orbit_orm::{Database, Error};
 use serde_json::{Map, Value};
@@ -34,6 +34,7 @@ use crate::layout::FormLayout;
 use crate::list::{BadgeColor, ColumnBadges, ListFilter, Tab};
 use crate::policy::{ActingUser, ResourceAction};
 use crate::query::{ListQuery, Page};
+use crate::registries::Registries;
 use crate::structure::{RepeaterSettings, Repeaters};
 
 /// One record of a runtime resource: its values by key, as JSON. A row the panel lists or
@@ -562,7 +563,7 @@ pub enum RedirectAfter {
 
 /// A resource defined by data. Build it with [`new`](Self::new) and the
 /// [`field`](Self::field) and [`column`](Self::column) methods, then add it to the panel
-/// with [`register_runtime`].
+/// with [`Registries::register_runtime`].
 #[derive(Clone)]
 pub struct RuntimeResource {
     /// URL segment: `"books"` serves the resource at `/admin/books`. Lowercase letters,
@@ -1313,7 +1314,7 @@ pub struct RegisteredResource {
 }
 
 impl RegisteredResource {
-    /// Checks `resource` as [`register_runtime`] does, without adding it to the registry: its
+    /// Checks `resource` as [`Registries::register_runtime`] does, without adding it to the registry: its
     /// slug and its field names. The panel uses it for a resource defined by data that is part
     /// of the panel from its start (`Ignite::runtime_resource`), such as the Users screen.
     pub fn new(resource: RuntimeResource) -> Result<Self, RuntimeError> {
@@ -1630,30 +1631,34 @@ impl RegisteredResource {
     }
 }
 
-/// The registry: the runtime resources in registration order, and the slugs reserved for
-/// static resources and for the panel's own pages.
+/// The runtime resources of one app, in registration order, and the slugs reserved for static
+/// resources and for the panel's own pages. It lives in the app's
+/// [`Registries`](crate::Registries).
 #[derive(Default)]
-struct Registry {
+pub(crate) struct RuntimeRegistry {
     resources: Vec<Arc<RegisteredResource>>,
     reserved: HashSet<String>,
 }
 
-static REGISTRY: RwLock<Option<Registry>> = RwLock::new(None);
-
-/// Runs `f` on the registry, read-only. The lock is never held across an `.await`: every
-/// caller is synchronous.
-fn read<T>(f: impl FnOnce(&Registry) -> T) -> T {
-    let guard = REGISTRY.read().unwrap_or_else(PoisonError::into_inner);
-    match guard.as_ref() {
-        Some(registry) => f(registry),
-        None => f(&Registry::default()),
+impl Registries {
+    /// Runs `f` on the registry, read-only. The lock is never held across an `.await`: every
+    /// caller is synchronous.
+    fn read_runtime<T>(&self, f: impl FnOnce(&RuntimeRegistry) -> T) -> T {
+        f(&self
+            .inner
+            .runtime
+            .read()
+            .unwrap_or_else(PoisonError::into_inner))
     }
-}
 
-/// Runs `f` on the registry, to change it.
-fn write<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
-    let mut guard = REGISTRY.write().unwrap_or_else(PoisonError::into_inner);
-    f(guard.get_or_insert_with(Registry::default))
+    /// Runs `f` on the registry, to change it.
+    fn write_runtime<T>(&self, f: impl FnOnce(&mut RuntimeRegistry) -> T) -> T {
+        f(&mut self
+            .inner
+            .runtime
+            .write()
+            .unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 /// The longest field name a runtime resource accepts, in bytes, as for a MySQL or MariaDB
@@ -1680,26 +1685,31 @@ fn valid_slug(slug: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
-/// Adds a runtime resource to the panel. It shows in the navigation and the dashboard, and
-/// its list, forms and delete action answer at `/<mount>/<slug>`, from the next request on.
-/// Create its permissions (`<slug>.viewAny` and the others) in the same request with
-/// `ignite_panel::register_runtime_permissions`; otherwise the panel creates them on the next
-/// signed-in request.
-///
-/// Refuses a slug that is not valid, a slug that a static resource, another runtime resource
-/// or one of the panel's own pages (such as `login`) uses, and two fields with one name.
-pub fn register_runtime(resource: RuntimeResource) -> Result<(), RuntimeError> {
-    check_definition(&resource)?;
-    write(|registry| {
-        let slug = resource.slug.as_str();
-        if registry.reserved.contains(slug) || registry.resources.iter().any(|r| r.slug() == slug) {
-            return Err(RuntimeError::SlugTaken(resource.slug.clone()));
-        }
-        registry
-            .resources
-            .push(Arc::new(RegisteredResource { resource }));
-        Ok(())
-    })
+impl Registries {
+    /// Adds a runtime resource to this app. It shows in the navigation and the dashboard, and
+    /// its list, forms and delete action answer at `/<mount>/<slug>`, from the next request on.
+    /// Create its permissions (`<slug>.viewAny` and the others) in the same request with
+    /// `ignite_panel::register_runtime_permissions`; otherwise the panel creates them on the
+    /// next signed-in request.
+    ///
+    /// Refuses a slug that is not valid, a slug that a static resource, another runtime resource
+    /// of this app or one of the panel's own pages (such as `login`) uses, and two fields with
+    /// one name. Another app's resources are not consulted: each app has its own registry.
+    pub fn register_runtime(&self, resource: RuntimeResource) -> Result<(), RuntimeError> {
+        check_definition(&resource)?;
+        self.write_runtime(|registry| {
+            let slug = resource.slug.as_str();
+            if registry.reserved.contains(slug)
+                || registry.resources.iter().any(|r| r.slug() == slug)
+            {
+                return Err(RuntimeError::SlugTaken(resource.slug.clone()));
+            }
+            registry
+                .resources
+                .push(Arc::new(RegisteredResource { resource }));
+            Ok(())
+        })
+    }
 }
 
 /// Checks a definition's slug and field names.
@@ -1723,53 +1733,55 @@ fn check_definition(resource: &RuntimeResource) -> Result<(), RuntimeError> {
     Ok(())
 }
 
-/// Removes the runtime resource at `slug`. From the next request on, it is gone from the
-/// navigation and its routes answer 404. Its permission rows stay, so the grants come back
-/// if the resource is registered again.
-pub fn unregister_runtime(slug: &str) -> Result<(), RuntimeError> {
-    write(|registry| {
-        let before = registry.resources.len();
-        registry.resources.retain(|r| r.slug() != slug);
-        if registry.resources.len() == before {
-            Err(RuntimeError::NotRegistered(slug.to_string()))
-        } else {
+impl Registries {
+    /// Removes the runtime resource at `slug`. From the next request on, it is gone from the
+    /// navigation and its routes answer 404. Its permission rows stay, so the grants come back
+    /// if the resource is registered again.
+    pub fn unregister_runtime(&self, slug: &str) -> Result<(), RuntimeError> {
+        self.write_runtime(|registry| {
+            let before = registry.resources.len();
+            registry.resources.retain(|r| r.slug() != slug);
+            if registry.resources.len() == before {
+                Err(RuntimeError::NotRegistered(slug.to_string()))
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    /// The runtime resource at `slug`, if one is registered.
+    pub fn runtime_resource(&self, slug: &str) -> Option<Arc<RegisteredResource>> {
+        self.read_runtime(|registry| {
+            registry
+                .resources
+                .iter()
+                .find(|r| r.slug() == slug)
+                .cloned()
+        })
+    }
+
+    /// Every runtime resource, in registration order.
+    pub fn runtime_resources(&self) -> Vec<Arc<RegisteredResource>> {
+        self.read_runtime(|registry| registry.resources.clone())
+    }
+
+    /// Reserves `slugs`, so no runtime resource can take them. The panel reserves the slugs of
+    /// its static resources and of its own pages when it is built. Reserving a slug twice is
+    /// fine. Refuses, and reserves none, when a runtime resource already has one of them.
+    pub fn reserve_slugs(&self, slugs: &[&str]) -> Result<(), RuntimeError> {
+        self.write_runtime(|registry| {
+            if let Some(slug) = slugs
+                .iter()
+                .find(|slug| registry.resources.iter().any(|r| r.slug() == **slug))
+            {
+                return Err(RuntimeError::SlugTaken(slug.to_string()));
+            }
+            registry
+                .reserved
+                .extend(slugs.iter().map(|slug| slug.to_string()));
             Ok(())
-        }
-    })
-}
-
-/// The runtime resource at `slug`, if one is registered.
-pub fn runtime_resource(slug: &str) -> Option<Arc<RegisteredResource>> {
-    read(|registry| {
-        registry
-            .resources
-            .iter()
-            .find(|r| r.slug() == slug)
-            .cloned()
-    })
-}
-
-/// Every runtime resource, in registration order.
-pub fn runtime_resources() -> Vec<Arc<RegisteredResource>> {
-    read(|registry| registry.resources.clone())
-}
-
-/// Reserves `slugs`, so no runtime resource can take them. The panel reserves the slugs of
-/// its static resources and of its own pages when it is built. Reserving a slug twice is
-/// fine. Refuses, and reserves none, when a runtime resource already has one of them.
-pub fn reserve_slugs(slugs: &[&str]) -> Result<(), RuntimeError> {
-    write(|registry| {
-        if let Some(slug) = slugs
-            .iter()
-            .find(|slug| registry.resources.iter().any(|r| r.slug() == **slug))
-        {
-            return Err(RuntimeError::SlugTaken(slug.to_string()));
-        }
-        registry
-            .reserved
-            .extend(slugs.iter().map(|slug| slug.to_string()));
-        Ok(())
-    })
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1824,11 +1836,16 @@ mod tests {
     // nothing of the old ones, and an error is keyed by the field's own name.
     #[test]
     fn editing_a_definition_a_thousand_times_keeps_owned_names() {
-        register_runtime(edited("growth", 0)).expect("register");
+        let registries = Registries::new();
+        registries
+            .register_runtime(edited("growth", 0))
+            .expect("register");
         for n in 1..=1000 {
-            unregister_runtime("growth").expect("unregister");
-            register_runtime(edited("growth", n)).expect("register again");
-            let registered = runtime_resource("growth").expect("registered");
+            registries.unregister_runtime("growth").expect("unregister");
+            registries
+                .register_runtime(edited("growth", n))
+                .expect("register again");
+            let registered = registries.runtime_resource("growth").expect("registered");
             let mut values = std::collections::HashMap::new();
             values.insert("growth_status".to_string(), "not a choice".to_string());
             let errors = registered
@@ -1838,15 +1855,38 @@ mod tests {
             let _ = registered.validate_update(&FormInput::new(values));
         }
         // The last registration is the only one the registry holds.
-        let registered = runtime_resource("growth").expect("registered");
+        let registered = registries.runtime_resource("growth").expect("registered");
         assert_eq!(registered.title(), "Title 1000");
         assert_eq!(
-            runtime_resources()
+            registries
+                .runtime_resources()
                 .iter()
                 .filter(|r| r.slug() == "growth")
                 .count(),
             1
         );
-        unregister_runtime("growth").expect("unregister");
+        registries.unregister_runtime("growth").expect("unregister");
+    }
+
+    // Each app has its own registry: the same slug registers in two apps, and one app's
+    // reserved slugs and resources are not seen by the other.
+    #[test]
+    fn two_registries_do_not_share_resources_or_reserved_slugs() {
+        let (a, b) = (Registries::new(), Registries::new());
+        a.reserve_slugs(&["taken"]).unwrap();
+        a.register_runtime(edited("shared", 1)).unwrap();
+        b.register_runtime(edited("shared", 2)).unwrap();
+        b.register_runtime(edited("taken", 3)).unwrap();
+        assert_eq!(a.runtime_resource("shared").unwrap().title(), "Title 1");
+        assert_eq!(b.runtime_resource("shared").unwrap().title(), "Title 2");
+        assert!(a.runtime_resource("taken").is_none());
+        assert!(a.register_runtime(edited("taken", 4)).is_err());
+        let clone = a.clone();
+        clone.unregister_runtime("shared").unwrap();
+        assert!(
+            a.runtime_resource("shared").is_none(),
+            "a clone is the same app"
+        );
+        assert!(b.runtime_resource("shared").is_some());
     }
 }

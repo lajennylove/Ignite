@@ -7,8 +7,8 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, Database, FieldDef, FieldKindDef, ListQuery,
-    Page, Row, RuntimeData, RuntimeFuture, RuntimeResource,
+    ColumnDef, Database, FieldDef, FieldKindDef, ListQuery, Page, Row, RuntimeData, RuntimeFuture,
+    RuntimeResource,
 };
 use ignite_panel::Ignite;
 use orbit_orm::Error as OrbitError;
@@ -143,9 +143,10 @@ fn without_unsaved_changes_alerts_a_form_is_unchanged() {
 #[test]
 fn a_slug_field_names_the_field_it_is_filled_from() {
     let _guard = reset();
-    let _ = unregister_runtime("slug-posts");
-    register_runtime(posts("slug-posts")).expect("register");
     let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(posts("slug-posts"))
+        .expect("register");
 
     let body = get(&client, "/admin/slug-posts/new");
     assert!(
@@ -161,7 +162,9 @@ fn a_slug_field_names_the_field_it_is_filled_from() {
     assert!(source.contains("igniteSlugFrom"), "{source}");
     assert!(!body.contains("data-ignite-unsaved-changes-alert"));
 
-    unregister_runtime("slug-posts").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("slug-posts")
+        .expect("unregister");
 }
 
 /// Three saved posts: a draft, a published post with a slug, and a published post with no
@@ -231,9 +234,10 @@ fn slug_input(body: &str) -> &str {
 #[test]
 fn a_saved_published_slug_no_longer_follows_the_title() {
     let _guard = reset();
-    let _ = unregister_runtime("slug-locked");
-    register_runtime(published_posts("slug-locked")).expect("register");
     let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(published_posts("slug-locked"))
+        .expect("register");
 
     // On create, the slug follows the title.
     let body = get(&client, "/admin/slug-locked/new");
@@ -276,19 +280,24 @@ fn a_saved_published_slug_no_longer_follows_the_title() {
         "{body}"
     );
 
-    unregister_runtime("slug-locked").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("slug-locked")
+        .expect("unregister");
 }
 
 #[test]
 fn without_a_lock_rule_a_published_slug_follows_as_before() {
     let _guard = reset();
-    let _ = unregister_runtime("slug-open");
+    let client = signed_in(None);
     let mut resource = posts("slug-open");
     resource.data = std::sync::Arc::new(SlugRows);
-    register_runtime(resource).expect("register");
-    let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(resource)
+        .expect("register");
     let body = get(&client, "/admin/slug-open/2/edit");
     assert!(!body.contains("data-ignite-slug-locked"), "{body}");
     assert!(body.contains(r#"data-ignite-slug-from="title""#), "{body}");
-    unregister_runtime("slug-open").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("slug-open")
+        .expect("unregister");
 }

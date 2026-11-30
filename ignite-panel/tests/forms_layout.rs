@@ -8,8 +8,8 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, Database, FieldDef, FieldKindDef, FormLayout,
-    Group, ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource, Section, Width,
+    ColumnDef, Database, FieldDef, FieldKindDef, FormLayout, Group, ListQuery, Page, Row,
+    RuntimeData, RuntimeFuture, RuntimeResource, Section, Width,
 };
 use orbit_orm::Error as OrbitError;
 
@@ -74,15 +74,18 @@ fn posts(slug: &str, layout: FormLayout) -> RuntimeResource {
 /// The new-record form of `resource`, for the signed-in test user.
 fn new_form(resource: RuntimeResource) -> String {
     let slug = resource.slug.clone();
-    let _ = unregister_runtime(&slug);
-    register_runtime(resource).expect("register");
     let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(resource)
+        .expect("register");
     let body = client
         .get(format!("/admin/{slug}/new"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(&slug).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(&slug)
+        .expect("unregister");
     body
 }
 

@@ -3,16 +3,18 @@
 //! from.
 //!
 //! Ignite assumes no storage, table or upload path: the app implements [`MediaLibrary`]
-//! and registers it with [`register_media_library`], as Laravel binds an implementation to
+//! and registers it with [`Registries::register_media_library`], as Laravel binds an implementation to
 //! a contract. A media field stores item ids. With a library registered, the panel shows
 //! the stored items and refuses an id the library does not have. With none, the fields
 //! still render, and their ids are checked as positive whole numbers only.
 //!
 //! ```ignore
-//! ignite_core::register_media_library(Attachments);
+//! registries.register_media_library(Attachments);
 //! ```
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError};
+
+use crate::registries::Registries;
 
 use orbit_orm::Database;
 use serde::Serialize;
@@ -30,7 +32,7 @@ pub struct MediaItem {
     pub url: String,
 }
 
-/// The app's media library. Implement it and add it with [`register_media_library`].
+/// The app's media library. Implement it and add it with [`Registries::register_media_library`].
 pub trait MediaLibrary: Send + Sync + 'static {
     /// The items among `ids` that exist, in any order. An id with no item is left out.
     fn find<'a>(&'a self, db: &'a Database, ids: &'a [i64]) -> RuntimeFuture<'a, Vec<MediaItem>>;
@@ -42,19 +44,23 @@ pub trait MediaLibrary: Send + Sync + 'static {
     }
 }
 
-static LIBRARY: RwLock<Option<Arc<dyn MediaLibrary>>> = RwLock::new(None);
+impl Registries {
+    /// Sets the media library that media fields use, from the next request on. Registering
+    /// again replaces it.
+    pub fn register_media_library(&self, library: impl MediaLibrary) {
+        *self
+            .inner
+            .media
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(library));
+    }
 
-/// Sets the media library that media fields use, from the next request on. Registering
-/// again replaces it.
-pub fn register_media_library(library: impl MediaLibrary) {
-    let mut slot = LIBRARY.write().unwrap_or_else(PoisonError::into_inner);
-    *slot = Some(Arc::new(library));
-}
-
-/// The registered media library, if the app registered one.
-pub fn media_library() -> Option<Arc<dyn MediaLibrary>> {
-    LIBRARY
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
+    /// The registered media library, if the app registered one.
+    pub fn media_library(&self) -> Option<Arc<dyn MediaLibrary>> {
+        self.inner
+            .media
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }

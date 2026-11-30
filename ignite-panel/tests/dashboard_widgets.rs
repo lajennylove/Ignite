@@ -8,8 +8,8 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ActingUser, Database, ListQuery, Page, Row, RuntimeData,
-    RuntimeFuture, RuntimeResource, Stat, StatsOverviewWidget,
+    ActingUser, Database, ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource, Stat,
+    StatsOverviewWidget,
 };
 use ignite_panel::Ignite;
 use rocket::http::Status;
@@ -118,11 +118,14 @@ impl RuntimeData for Posts {
 #[test]
 fn a_runtime_resource_gives_its_cards() {
     let _guard = reset();
-    let _ = unregister_runtime("dw-posts");
-    register_runtime(RuntimeResource::new("dw-posts", "Posts", "Post", Posts)).expect("register");
     let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(RuntimeResource::new("dw-posts", "Posts", "Post", Posts))
+        .expect("register");
     let html = dashboard(&client);
-    unregister_runtime("dw-posts").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("dw-posts")
+        .expect("unregister");
     assert!(
         html.contains(&format!(
             "{}\n        <p class=\"m-0 text-sm\">3 drafts</p>",

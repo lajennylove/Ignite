@@ -9,11 +9,12 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, Database, IgniteResource, ListFilter,
-    ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource,
+    ColumnDef, Database, IgniteResource, ListFilter, ListQuery, Page, Row, RuntimeData,
+    RuntimeFuture, RuntimeResource,
 };
 use orbit_orm::OrbitModel;
 use rocket::http::{ContentType, Status};
+use rocket::local::blocking::Client;
 use serde::Serialize;
 use serde_json::json;
 
@@ -65,7 +66,7 @@ fn in_trash() -> ListFilter {
     ListFilter::new().where_eq("status", "trash")
 }
 
-fn setup() -> Posts {
+fn setup(client: &Client) -> Posts {
     let rows = [(1, "Hello", "publish"), (2, "Old", "trash")]
         .iter()
         .map(|(id, title, status)| {
@@ -76,32 +77,34 @@ fn setup() -> Posts {
         })
         .collect();
     let posts = Posts(Arc::new(Mutex::new(rows)));
-    let _ = unregister_runtime(SLUG);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Posts", "Post", posts.clone())
-            .column(ColumnDef {
-                key: "title".into(),
-                label: "Title".into(),
-                sortable: false,
-                searchable: false,
-            })
-            .hide_default_delete_when(in_trash()),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Posts", "Post", posts.clone())
+                .column(ColumnDef {
+                    key: "title".into(),
+                    label: "Title".into(),
+                    sortable: false,
+                    searchable: false,
+                })
+                .hide_default_delete_when(in_trash()),
+        )
+        .expect("register");
     posts
 }
 
 #[test]
 fn the_delete_button_is_absent_on_matching_rows_and_present_otherwise() {
     let _guard = reset();
-    let _posts = setup();
     let client = signed_in(None);
+    let _posts = setup(&client);
     let html = client
         .get(format!("/admin/{SLUG}"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(&format!(r#"action="/admin/{SLUG}/1/delete""#)),
         "the published post keeps its Delete: {html}"
@@ -117,8 +120,8 @@ fn the_delete_button_is_absent_on_matching_rows_and_present_otherwise() {
 #[test]
 fn the_delete_of_a_matching_record_is_refused() {
     let _guard = reset();
-    let posts = setup();
     let client = signed_in(None);
+    let posts = setup(&client);
     client.get(format!("/admin/{SLUG}")).dispatch();
     let delete = |id: i64| {
         client
@@ -130,7 +133,9 @@ fn the_delete_of_a_matching_record_is_refused() {
     };
     let trashed = delete(2);
     let published = delete(1);
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(trashed, Status::Forbidden);
     assert_eq!(published, Status::SeeOther);
     let left: Vec<i64> = posts

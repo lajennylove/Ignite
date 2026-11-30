@@ -8,9 +8,9 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, Column, ColumnDef, Database, Field, FieldConditions,
-    FieldDef, FieldErrors, FieldKindDef, FormInput, IgniteResource, ListQuery, Operation, Page,
-    Row, RuntimeData, RuntimeFuture, RuntimeResource,
+    Column, ColumnDef, Database, Field, FieldConditions, FieldDef, FieldErrors, FieldKindDef,
+    FormInput, IgniteResource, ListQuery, Operation, Page, Row, RuntimeData, RuntimeFuture,
+    RuntimeResource,
 };
 use orbit_orm::{Error as OrbitError, Model, OrbitModel, Value};
 use rocket::http::{ContentType, Status};
@@ -165,9 +165,11 @@ fn reset_posts(slug: &str) -> (std::sync::MutexGuard<'static, ()>, Client) {
          ('Locked', 'business', 'Acme', 'stored secret', 'stored internal', 'locked', TRUE), \
          ('Open', 'person', 'Old Co', 'open secret', NULL, 'open', FALSE)",
     );
-    let _ = unregister_runtime(slug);
-    register_runtime(posts(slug)).expect("register");
-    (guard, signed_in(None))
+    let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(posts(slug))
+        .expect("register");
+    (guard, client)
 }
 
 fn post(client: &Client, path: &str, body: &str) -> (Status, String) {
@@ -240,7 +242,9 @@ fn a_hidden_field_is_not_rendered_and_a_live_field_marks_the_form() {
     assert!(!body.contains(r#"name="internal""#));
     assert!(body.contains(r#"data-ignite-live-url="/admin/cond-posts/1/edit/live""#));
 
-    unregister_runtime("cond-posts").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("cond-posts")
+        .expect("unregister");
 }
 
 #[test]
@@ -277,7 +281,9 @@ fn a_change_to_a_live_field_renders_the_fields_for_the_new_value() {
         .dispatch();
     assert_ne!(response.status(), Status::Ok);
 
-    unregister_runtime("live-posts").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("live-posts")
+        .expect("unregister");
 }
 
 #[test]
@@ -332,7 +338,9 @@ fn a_hidden_field_is_not_required_and_a_request_cannot_change_it() {
         assert_eq!(stored(3, column), None, "{column}");
     }
 
-    unregister_runtime("guarded-posts").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("guarded-posts")
+        .expect("unregister");
 }
 
 #[test]
@@ -361,7 +369,9 @@ fn the_panel_script_sends_a_live_change_to_the_form_live_url() {
     ] {
         assert!(script.contains(needle), "{needle} in {script}");
     }
-    unregister_runtime("script-posts").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("script-posts")
+        .expect("unregister");
 }
 
 /// The widgets of the shared table, whose note shows only when the price is above 2.

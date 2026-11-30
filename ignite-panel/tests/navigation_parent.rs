@@ -6,10 +6,7 @@
 mod common;
 
 use common::*;
-use ignite_core::{
-    register_runtime, unregister_runtime, ListQuery, Page, Row, RuntimeData, RuntimeFuture,
-    RuntimeResource,
-};
+use ignite_core::{ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource};
 use ignite_panel::{Ignite, NavigationItem};
 use orbit_orm::Database;
 use rocket::http::Status;
@@ -58,22 +55,16 @@ impl RuntimeData for NoRows {
 
 /// Registers the settings screens under the parent "Settings", in reverse order, so the
 /// sidebar's order comes from their sorts.
-fn register_screens() {
+fn register_screens(client: &Client) {
     for (slug, label, sort) in SCREENS.iter().rev() {
-        let _ = unregister_runtime(slug);
-        register_runtime(
-            RuntimeResource::new(*slug, *label, *label, NoRows)
-                .navigation_group("Settings")
-                .navigation_parent_item("Settings")
-                .navigation_sort(*sort),
-        )
-        .expect("register");
-    }
-}
-
-fn unregister_screens() {
-    for (slug, _, _) in SCREENS {
-        let _ = unregister_runtime(slug);
+        registries_of(client)
+            .register_runtime(
+                RuntimeResource::new(*slug, *label, *label, NoRows)
+                    .navigation_group("Settings")
+                    .navigation_parent_item("Settings")
+                    .navigation_sort(*sort),
+            )
+            .expect("register");
     }
 }
 
@@ -109,10 +100,9 @@ fn child(slug: &str, label: &str) -> String {
 #[test]
 fn a_label_only_parent_opens_its_first_child() {
     let _guard = reset();
-    register_screens();
     let client = signed_in_with(with_settings);
+    register_screens(&client);
     let nav = sidebar(&client, "/admin");
-    unregister_screens();
 
     // "Settings" links to General, its first child by sort, and is not a page of its own.
     assert!(
@@ -135,11 +125,10 @@ fn a_label_only_parent_opens_its_first_child() {
 #[test]
 fn the_children_show_under_the_parent_in_sort_order() {
     let _guard = reset();
-    register_screens();
     let client = signed_in_with(with_settings);
+    register_screens(&client);
     let nav = sidebar(&client, "/admin/np-writing");
     let general = sidebar(&client, "/admin/np-general");
-    unregister_screens();
 
     let parent = at(&nav, "></i>Settings</a>");
     let mut last = parent;
@@ -172,7 +161,6 @@ fn the_children_show_under_the_parent_in_sort_order() {
 #[test]
 fn a_label_only_parent_without_children_is_not_listed() {
     let _guard = reset();
-    unregister_screens();
     let client = signed_in_with(with_settings);
     let nav = sidebar(&client, "/admin");
     assert!(!nav.contains("Settings</a>"), "{nav}");
@@ -181,18 +169,19 @@ fn a_label_only_parent_without_children_is_not_listed() {
 #[test]
 fn the_parent_follows_its_own_group_and_sort() {
     let _guard = reset();
-    register_screens();
-    let _ = unregister_runtime("np-tools");
-    register_runtime(
-        RuntimeResource::new("np-tools", "Tools", "Tool", NoRows)
-            .navigation_group("Settings")
-            .navigation_sort(0),
-    )
-    .expect("register");
     let client = signed_in_with(with_settings);
+    register_screens(&client);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("np-tools", "Tools", "Tool", NoRows)
+                .navigation_group("Settings")
+                .navigation_sort(0),
+        )
+        .expect("register");
     let nav = sidebar(&client, "/admin");
-    unregister_screens();
-    unregister_runtime("np-tools").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("np-tools")
+        .expect("unregister");
 
     // Tools (sort 0) comes before Settings (sort 1) in the Settings group.
     assert!(
@@ -205,7 +194,6 @@ fn the_parent_follows_its_own_group_and_sort() {
 #[test]
 fn an_item_with_a_url_is_a_plain_link() {
     let _guard = reset();
-    unregister_screens();
     let client = signed_in_with(|ignite| {
         ignite.navigation_items([NavigationItem::make("Site")
             .url("https://example.com/")
@@ -222,15 +210,18 @@ fn an_item_with_a_url_is_a_plain_link() {
 #[test]
 fn the_parent_label_is_escaped() {
     let _guard = reset();
-    let _ = unregister_runtime("np-raw");
-    register_runtime(
-        RuntimeResource::new("np-raw", "Raw", "Raw", NoRows).navigation_parent_item("<b>A</b> & B"),
-    )
-    .expect("register");
     let client =
         signed_in_with(|ignite| ignite.navigation_items([NavigationItem::make("<b>A</b> & B")]));
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("np-raw", "Raw", "Raw", NoRows)
+                .navigation_parent_item("<b>A</b> & B"),
+        )
+        .expect("register");
     let nav = sidebar(&client, "/admin/np-raw");
-    unregister_runtime("np-raw").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("np-raw")
+        .expect("unregister");
     assert!(nav.contains("&lt;b&gt;A&lt;/b&gt; &amp; B</a>"), "{nav}");
     assert!(!nav.contains("<b>A</b>"), "{nav}");
 }

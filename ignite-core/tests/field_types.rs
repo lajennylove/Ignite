@@ -5,10 +5,9 @@
 use std::collections::HashMap;
 
 use ignite_core::{
-    editor_script, media_library, register_editor, register_media_library, register_runtime,
-    runtime_resource, Block, BlockDef, Database, Field, FieldDef, FieldErrors, FieldKind,
-    FieldKindDef, FormInput, ListQuery, MediaItem, MediaLibrary, Page, Row, RuntimeData,
-    RuntimeFuture, RuntimeResource,
+    Block, BlockDef, Database, Field, FieldDef, FieldErrors, FieldKind, FieldKindDef, FormInput,
+    ListQuery, MediaItem, MediaLibrary, Page, Registries, Row, RuntimeData, RuntimeFuture,
+    RuntimeResource,
 };
 use serde_json::{json, Value};
 
@@ -572,6 +571,7 @@ fn form(pairs: &[(&str, &str)]) -> FormInput {
 
 /// A runtime resource with one field of each new text kind and a repeater.
 fn custom_fields(slug: &str) -> std::sync::Arc<ignite_core::RegisteredResource> {
+    let registries = Registries::new();
     let rows = vec![
         def("title", "Title", FieldKindDef::Text, true),
         def("email", "Email", FieldKindDef::Email, false),
@@ -591,8 +591,8 @@ fn custom_fields(slug: &str) -> std::sync::Arc<ignite_core::RegisteredResource> 
         .field(def("body", "Body", FieldKindDef::Wysiwyg, false))
         .field(def("author", "Author", FieldKindDef::User, false))
         .field(def("slides", "Slides", FieldKindDef::Repeater(rows), false));
-    register_runtime(resource).expect("register");
-    runtime_resource(slug).expect("registered")
+    registries.register_runtime(resource).expect("register");
+    registries.runtime_resource(slug).expect("registered")
 }
 
 #[test]
@@ -676,9 +676,10 @@ fn a_runtime_resource_refuses_invalid_values_of_the_new_kinds() {
 
 #[test]
 fn the_app_registers_the_editor_script() {
-    register_editor("/vendor/editor/editor.min.js");
+    let registries = Registries::new();
+    registries.register_editor("/vendor/editor/editor.min.js");
     assert_eq!(
-        editor_script().as_deref(),
+        registries.editor_script().as_deref(),
         Some("/vendor/editor/editor.min.js")
     );
 }
@@ -702,6 +703,7 @@ impl MediaLibrary for Library {
 
 #[test]
 fn the_app_registers_a_media_library() {
-    register_media_library(Library);
-    assert!(media_library().is_some());
+    let registries = Registries::new();
+    registries.register_media_library(Library);
+    assert!(registries.media_library().is_some());
 }

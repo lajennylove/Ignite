@@ -8,9 +8,7 @@ mod common;
 
 use common::memory::Memory;
 use common::*;
-use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, FieldDef, FieldKindDef, RuntimeResource,
-};
+use ignite_core::{ColumnDef, FieldDef, FieldKindDef, RuntimeResource};
 use rocket::http::{ContentType, Status};
 use rocket::local::blocking::Client;
 use serde_json::{json, Value};
@@ -28,32 +26,32 @@ fn field(name: &str, label: &str, kind: FieldKindDef) -> FieldDef {
 
 /// Posts with a title, a status (default "draft"), a featured box (default ticked) and a
 /// summary whose default is computed from the status before it.
-fn setup(rows: Vec<Value>) -> Memory {
+fn setup(client: &Client, rows: Vec<Value>) -> Memory {
     let data = Memory::with(rows);
-    let _ = unregister_runtime(SLUG);
     let status = FieldKindDef::Select(vec![
         ("draft".into(), "Draft".into()),
         ("publish".into(), "Published".into()),
     ]);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Posts", "Post", data.clone())
-            .field(field("title", "Title", FieldKindDef::Text))
-            .field(field("status", "Status", status))
-            .field(field("featured", "Featured", FieldKindDef::Checkbox))
-            .field(field("summary", "Summary", FieldKindDef::Text))
-            .default_value("status", "draft")
-            .default_value("featured", true)
-            .default_with("summary", |form| {
-                json!(format!("A {} post", form.get("status").unwrap_or("new")))
-            })
-            .column(ColumnDef {
-                key: "title".into(),
-                label: "Title".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Posts", "Post", data.clone())
+                .field(field("title", "Title", FieldKindDef::Text))
+                .field(field("status", "Status", status))
+                .field(field("featured", "Featured", FieldKindDef::Checkbox))
+                .field(field("summary", "Summary", FieldKindDef::Text))
+                .default_value("status", "draft")
+                .default_value("featured", true)
+                .default_with("summary", |form| {
+                    json!(format!("A {} post", form.get("status").unwrap_or("new")))
+                })
+                .column(ColumnDef {
+                    key: "title".into(),
+                    label: "Title".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     data
 }
 
@@ -78,10 +76,12 @@ fn post(client: &Client, path: &str, body: &str) -> (Status, String) {
 #[test]
 fn the_create_form_shows_the_defaults() {
     let _guard = reset();
-    setup(Vec::new());
     let client = signed_in(None);
+    setup(&client, Vec::new());
     let html = get(&client, &format!("/admin/{SLUG}/new"));
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(r#"<option value="draft" selected>Draft</option>"#),
         "{html}"
@@ -100,11 +100,13 @@ fn the_create_form_shows_the_defaults() {
 #[test]
 fn a_create_without_the_field_saves_the_default() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     get(&client, &format!("/admin/{SLUG}/new"));
     let (status, html) = post(&client, &format!("/admin/{SLUG}"), "title=Hello");
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther, "{html}");
     assert_eq!(data.value(1, "status"), json!("draft"));
     assert_eq!(data.value(1, "summary"), json!("A draft post"));
@@ -118,15 +120,17 @@ fn a_create_without_the_field_saves_the_default() {
 #[test]
 fn a_value_the_create_sends_wins_over_the_default() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     get(&client, &format!("/admin/{SLUG}/new"));
     let (status, _) = post(
         &client,
         &format!("/admin/{SLUG}"),
         "title=Hello&status=publish&summary=",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     assert_eq!(data.value(1, "status"), json!("publish"));
     assert_eq!(
@@ -139,12 +143,17 @@ fn a_value_the_create_sends_wins_over_the_default() {
 #[test]
 fn the_edit_form_shows_the_stored_value_not_the_default() {
     let _guard = reset();
-    setup(vec![json!({
-        "id": 1, "title": "Stored", "status": "publish", "featured": false, "summary": null
-    })]);
     let client = signed_in(None);
+    setup(
+        &client,
+        vec![json!({
+            "id": 1, "title": "Stored", "status": "publish", "featured": false, "summary": null
+        })],
+    );
     let html = get(&client, &format!("/admin/{SLUG}/1/edit"));
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(r#"<option value="publish" selected>Published</option>"#),
         "{html}"
@@ -160,13 +169,18 @@ fn the_edit_form_shows_the_stored_value_not_the_default() {
 #[test]
 fn a_checkbox_default_is_ticked_on_create_only() {
     let _guard = reset();
-    setup(vec![json!({
-        "id": 1, "title": "Stored", "status": "draft", "featured": false, "summary": "S"
-    })]);
     let client = signed_in(None);
+    setup(
+        &client,
+        vec![json!({
+            "id": 1, "title": "Stored", "status": "draft", "featured": false, "summary": "S"
+        })],
+    );
     let create = get(&client, &format!("/admin/{SLUG}/new"));
     let edit = get(&client, &format!("/admin/{SLUG}/1/edit"));
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         create.contains(r#"name="featured" value="on" checked>"#),
         "{create}"

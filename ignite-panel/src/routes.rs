@@ -277,7 +277,9 @@ async fn dashboard_widgets(
                 let choices = FormChoices {
                     lookups,
                     media: HashMap::new(),
-                };
+                    ..Default::default()
+                }
+                .with_library(&registry.registries);
                 // A form widget creates a record: it shows the fields' defaults, as the create
                 // form does.
                 let empty = (
@@ -859,7 +861,7 @@ async fn profile_choices(
         }
         kept.extend(group.get_fields().iter().cloned());
     }
-    if let Some(library) = ignite_core::media_library() {
+    if let Some(library) = registry.registries.media_library() {
         let ids = erased::media_ids(&kept, form);
         if !ids.is_empty() {
             let items = library.find(db, &ids).await.map_err(db_status)?;
@@ -877,6 +879,7 @@ async fn profile_choices(
 async fn check_kept_fields(
     group: &ProfileFields,
     db: &Database,
+    registries: &ignite_core::Registries,
     session: &AdminUser,
     form: &FormInput,
     errors: &mut FieldErrors,
@@ -892,7 +895,7 @@ async fn check_kept_fields(
     })
     .await
     .map_err(db_status)?;
-    found = erased::media_errors(db, group.get_fields(), form, found)
+    found = erased::media_errors(db, registries, group.get_fields(), form, found)
         .await
         .map_err(db_status)?;
     if found.is_empty() {
@@ -949,8 +952,15 @@ async fn save_profile(
     };
     let mut kept = Vec::new();
     for group in &registry.profile_extensions {
-        if let Some(values) =
-            check_kept_fields(group, database, &session, &form, &mut errors).await?
+        if let Some(values) = check_kept_fields(
+            group,
+            database,
+            &registry.registries,
+            &session,
+            &form,
+            &mut errors,
+        )
+        .await?
         {
             kept.push((group, values));
         }
@@ -1033,8 +1043,15 @@ async fn save_picture(
     let picture = registry.profile_picture.as_ref().ok_or(Status::NotFound)?;
     let database = db.inner();
     let mut errors = FieldErrors::new();
-    let checked =
-        check_kept_fields(picture.fields(), database, &session, &form, &mut errors).await?;
+    let checked = check_kept_fields(
+        picture.fields(),
+        database,
+        &registry.registries,
+        &session,
+        &form,
+        &mut errors,
+    )
+    .await?;
     let refusal = match checked {
         Some(values) => picture
             .fields()
@@ -1362,10 +1379,26 @@ async fn index(
     let mut rows = Vec::with_capacity(records.len());
     for record in &records {
         let key = record_key(resource.as_ref(), record)?;
-        let record_can_update =
-            can_update && record_allowed(db, slug, &session, Action::Update, record).await?;
-        let record_can_delete =
-            can_delete && record_allowed(db, slug, &session, Action::Delete, record).await?;
+        let record_can_update = can_update
+            && record_allowed(
+                db,
+                resource.registries(),
+                slug,
+                &session,
+                Action::Update,
+                record,
+            )
+            .await?;
+        let record_can_delete = can_delete
+            && record_allowed(
+                db,
+                resource.registries(),
+                slug,
+                &session,
+                Action::Delete,
+                record,
+            )
+            .await?;
         let default_delete_hidden = default_delete_hidden(resource.as_ref(), record);
         let read_only = record_read_only(resource.as_ref(), record, &session);
         let actions = row_action_views(
@@ -1634,7 +1667,15 @@ async fn create(
                 registry.mount.clone()
             } else if resource.redirect_after_create() == RedirectAfter::Edit
                 && session.may(resource.slug(), Action::Update)
-                && record_allowed(db, resource.slug(), &session, Action::Update, &record).await?
+                && record_allowed(
+                    db,
+                    resource.registries(),
+                    resource.slug(),
+                    &session,
+                    Action::Update,
+                    &record,
+                )
+                .await?
             {
                 // A data source whose create gives back no key leaves the list as the target.
                 match saved_key(resource.as_ref(), &record) {
@@ -2342,7 +2383,7 @@ fn form_view(
         .map(|field| field.name.as_str())
         .collect::<Vec<_>>()
         .join(",");
-    let editor = editor_for(resource.fields());
+    let editor = editor_for(resource.registries(), resource.fields());
     // The form script asks before a changed form is left, and fills slug fields.
     let has_form_script = registry.unsaved_changes_alerts
         || has_structure
@@ -2559,7 +2600,16 @@ async fn authorize_record(
         .await
         .map_err(db_status)?
         .ok_or(Status::NotFound)?;
-    if record_allowed(db, resource.slug(), session, action, &record).await? {
+    if record_allowed(
+        db,
+        resource.registries(),
+        resource.slug(),
+        session,
+        action,
+        &record,
+    )
+    .await?
+    {
         Ok(record)
     } else {
         Err(Status::Forbidden)
@@ -2570,6 +2620,7 @@ async fn authorize_record(
 /// `record`. A failed policy is a server error.
 async fn record_allowed(
     db: &State<Database>,
+    registries: &ignite_core::Registries,
     slug: &str,
     session: &AdminUser,
     action: Action,
@@ -2577,6 +2628,7 @@ async fn record_allowed(
 ) -> Result<bool, Status> {
     crate::authz::policy_allows(
         db.inner(),
+        registries,
         slug,
         session.acting_user(),
         action,
@@ -2806,14 +2858,19 @@ async fn form_choices(
         lookups.insert(lookup.path, choices);
     }
     let mut media = HashMap::new();
-    if let Some(library) = ignite_core::media_library() {
+    if let Some(library) = resource.registries().media_library() {
         let ids = erased::media_ids(resource.fields(), form);
         if !ids.is_empty() {
             let items = library.find(db.inner(), &ids).await.map_err(db_status)?;
             media.extend(items.into_iter().map(|item| (item.id, item)));
         }
     }
-    Ok(FormChoices { lookups, media })
+    Ok(FormChoices {
+        lookups,
+        media,
+        ..Default::default()
+    }
+    .with_library(resource.registries()))
 }
 
 /// The text a cell shows for a stored value. A lookup field shows the label of its

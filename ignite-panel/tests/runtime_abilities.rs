@@ -12,10 +12,7 @@ mod common;
 
 use common::memory::Memory;
 use common::*;
-use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, FieldDef, FieldKindDef, ResourceAction,
-    RuntimeResource,
-};
+use ignite_core::{ColumnDef, FieldDef, FieldKindDef, ResourceAction, RuntimeResource};
 use ignite_panel::{authz, users};
 use rocket::http::{ContentType, Status};
 use rocket::local::blocking::Client;
@@ -42,22 +39,40 @@ fn resource(slug: &str, data: Memory) -> RuntimeResource {
 
 /// Books, a post type whose capability type is `book`, as WordPress maps its capabilities.
 fn books() -> Memory {
-    let data = Memory::with(vec![json!({"id": 1, "title": "Dune"})]);
-    let _ = unregister_runtime(BOOKS);
-    register_runtime(
-        resource(BOOKS, data.clone())
-            .ability(ResourceAction::ViewAny, "edit_books")
-            .ability(ResourceAction::View, "edit_books")
-            .ability(ResourceAction::Create, "edit_books")
-            .ability(ResourceAction::Update, "edit_books")
-            .ability(ResourceAction::Delete, "delete_books"),
-    )
-    .expect("register");
-    data
+    Memory::with(vec![json!({"id": 1, "title": "Dune"})])
+}
+
+fn register_books(registries: &ignite_core::Registries, data: &Memory) {
+    registries
+        .register_runtime(
+            resource(BOOKS, data.clone())
+                .ability(ResourceAction::ViewAny, "edit_books")
+                .ability(ResourceAction::View, "edit_books")
+                .ability(ResourceAction::Create, "edit_books")
+                .ability(ResourceAction::Update, "edit_books")
+                .ability(ResourceAction::Delete, "delete_books"),
+        )
+        .expect("register");
+}
+
+fn register_settings(registries: &ignite_core::Registries) {
+    registries
+        .register_runtime(
+            resource(
+                SETTINGS,
+                Memory::with(vec![json!({"id": 1, "title": "Site"})]),
+            )
+            .access_ability("manage_options"),
+        )
+        .expect("register");
 }
 
 /// A user with the role `role` holding `abilities`, signed in.
-fn user_with(role: &str, abilities: &[&str]) -> Client {
+fn user_with(
+    role: &str,
+    abilities: &[&str],
+    register: impl FnOnce(&ignite_core::Registries),
+) -> Client {
     let t = test_db();
     let email = format!("{role}@example.test");
     t.run(async {
@@ -68,7 +83,11 @@ fn user_with(role: &str, abilities: &[&str]) -> Client {
         authz::assign_role(&t.db, &email, role).await.unwrap();
     });
     // The first signed-in request registers the runtime resources' abilities.
-    let client = signed_in_as(None, &email, PASSWORD);
+    let client = client_with(|ignite| {
+        register(&ignite.registries());
+        ignite
+    });
+    common::sign_in(&client, "/admin", &email, PASSWORD);
     client.get("/admin").dispatch();
     t.run(async {
         for ability in abilities {
@@ -95,13 +114,12 @@ fn post(client: &Client, path: &str, body: &str) -> Status {
 fn a_resource_registered_at_run_time_has_its_abilities_on_the_roles_screen() {
     let _guard = reset();
     let admin = signed_in_with(|ignite| ignite.user_management());
-    books();
+    register_books(&registries_of(&admin), &books());
     let html = admin
         .get("/admin/roles/new")
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(BOOKS).expect("unregister");
     assert!(
         html.contains(r#"<option value="edit_books" >edit_books</option>"#),
         "{html}"
@@ -131,7 +149,7 @@ fn a_resource_registered_at_run_time_has_its_abilities_on_the_roles_screen() {
 fn the_named_abilities_gate_the_resource_as_a_whole() {
     let _guard = reset();
     let data = books();
-    let editor = user_with("editor", &["edit_books"]);
+    let editor = user_with("editor", &["edit_books"], |r| register_books(r, &data));
     assert_eq!(status(&editor, &format!("/admin/{BOOKS}")), Status::Ok);
     let dashboard = editor.get("/admin").dispatch().into_string().unwrap();
     assert!(
@@ -162,7 +180,9 @@ fn the_named_abilities_gate_the_resource_as_a_whole() {
             .await
             .unwrap()
     });
-    let reader = user_with("reader", &["ra-books.viewAny", "ra-books.update"]);
+    let reader = user_with("reader", &["ra-books.viewAny", "ra-books.update"], |r| {
+        register_books(r, &data)
+    });
     assert_eq!(
         status(&reader, &format!("/admin/{BOOKS}")),
         Status::Forbidden
@@ -172,23 +192,17 @@ fn the_named_abilities_gate_the_resource_as_a_whole() {
         Status::Forbidden
     );
     let dashboard = reader.get("/admin").dispatch().into_string().unwrap();
-    unregister_runtime(BOOKS).expect("unregister");
     assert!(!dashboard.contains(r#"href="/admin/ra-books""#));
 }
 
 #[test]
 fn the_access_ability_is_needed_beside_each_actions_own() {
     let _guard = reset();
-    let _ = unregister_runtime(SETTINGS);
-    register_runtime(
-        resource(
-            SETTINGS,
-            Memory::with(vec![json!({"id": 1, "title": "Site"})]),
-        )
-        .access_ability("manage_options"),
-    )
-    .expect("register");
-    let author = user_with("author", &["ra-settings.viewAny", "ra-settings.update"]);
+    let author = user_with(
+        "author",
+        &["ra-settings.viewAny", "ra-settings.update"],
+        register_settings,
+    );
     assert_eq!(
         status(&author, &format!("/admin/{SETTINGS}")),
         Status::Forbidden
@@ -205,6 +219,7 @@ fn the_access_ability_is_needed_beside_each_actions_own() {
             "ra-settings.viewAny",
             "ra-settings.update",
         ],
+        register_settings,
     );
     assert_eq!(status(&admin, &format!("/admin/{SETTINGS}")), Status::Ok);
     assert_eq!(
@@ -216,5 +231,4 @@ fn the_access_ability_is_needed_beside_each_actions_own() {
         Status::Forbidden,
         "the access ability does not replace the action's own"
     );
-    unregister_runtime(SETTINGS).expect("unregister");
 }

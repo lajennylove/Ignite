@@ -10,10 +10,7 @@ mod common;
 
 use common::memory::Memory;
 use common::*;
-use ignite_core::{
-    register_runtime, unregister_runtime, BlockDef, ColumnDef, FieldDef, FieldKindDef,
-    RepeaterSettings, RuntimeResource,
-};
+use ignite_core::{BlockDef, ColumnDef, FieldDef, FieldKindDef, RepeaterSettings, RuntimeResource};
 use rocket::http::{ContentType, Status};
 use rocket::local::blocking::Client;
 use serde_json::{json, Value};
@@ -30,59 +27,59 @@ fn field(name: &str, label: &str, kind: FieldKindDef, required: bool) -> FieldDe
 }
 
 /// Pages whose content takes a heading block or a gallery block with a repeater of items.
-fn setup() -> Memory {
+fn setup(client: &Client) -> Memory {
     let data = Memory::default();
-    let _ = unregister_runtime(SLUG);
     let level = FieldKindDef::Select(vec![("h2".into(), "H2".into()), ("h3".into(), "H3".into())]);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Pages", "Page", data.clone())
-            .field(field("title", "Title", FieldKindDef::Text, true))
-            .field(field(
-                "content",
-                "Content",
-                FieldKindDef::FlexibleContent(vec![
-                    BlockDef {
-                        name: "heading".into(),
-                        label: "Heading".into(),
-                        fields: vec![
-                            field("text", "Text", FieldKindDef::Text, true),
-                            field("level", "Level", level, false),
-                        ],
-                    },
-                    BlockDef {
-                        name: "gallery".into(),
-                        label: "Gallery".into(),
-                        fields: vec![
-                            field("caption", "Caption", FieldKindDef::Text, false),
-                            field(
-                                "items",
-                                "Items",
-                                FieldKindDef::Repeater(vec![field(
-                                    "url",
-                                    "URL",
-                                    FieldKindDef::Url,
-                                    true,
-                                )]),
-                                false,
-                            ),
-                        ],
-                    },
-                ]),
-                false,
-            ))
-            .repeater("content", RepeaterSettings::new().max_items(2))
-            .repeater(
-                "content.gallery.items",
-                RepeaterSettings::new().add_action_label("Add image"),
-            )
-            .column(ColumnDef {
-                key: "title".into(),
-                label: "Title".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Pages", "Page", data.clone())
+                .field(field("title", "Title", FieldKindDef::Text, true))
+                .field(field(
+                    "content",
+                    "Content",
+                    FieldKindDef::FlexibleContent(vec![
+                        BlockDef {
+                            name: "heading".into(),
+                            label: "Heading".into(),
+                            fields: vec![
+                                field("text", "Text", FieldKindDef::Text, true),
+                                field("level", "Level", level, false),
+                            ],
+                        },
+                        BlockDef {
+                            name: "gallery".into(),
+                            label: "Gallery".into(),
+                            fields: vec![
+                                field("caption", "Caption", FieldKindDef::Text, false),
+                                field(
+                                    "items",
+                                    "Items",
+                                    FieldKindDef::Repeater(vec![field(
+                                        "url",
+                                        "URL",
+                                        FieldKindDef::Url,
+                                        true,
+                                    )]),
+                                    false,
+                                ),
+                            ],
+                        },
+                    ]),
+                    false,
+                ))
+                .repeater("content", RepeaterSettings::new().max_items(2))
+                .repeater(
+                    "content.gallery.items",
+                    RepeaterSettings::new().add_action_label("Add image"),
+                )
+                .column(ColumnDef {
+                    key: "title".into(),
+                    label: "Title".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     data
 }
 
@@ -99,14 +96,16 @@ fn post(client: &Client, path: &str, body: &str) -> (Status, String) {
 #[test]
 fn the_add_button_opens_a_picker_of_the_blocks() {
     let _guard = reset();
-    setup();
     let client = signed_in(None);
+    setup(&client);
     let html = client
         .get(format!("/admin/{SLUG}/new"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(r#"data-ignite-field="content" data-ignite-structure="flexible_content""#),
         "{html}"
@@ -119,8 +118,8 @@ fn the_add_button_opens_a_picker_of_the_blocks() {
 #[test]
 fn a_picked_block_shows_its_own_sub_fields_and_a_nested_repeater_adds_rows() {
     let _guard = reset();
-    let data = setup();
     let client = signed_in(None);
+    let data = setup(&client);
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
@@ -146,7 +145,9 @@ fn a_picked_block_shows_its_own_sub_fields_and_a_nested_repeater_adds_rows() {
         "title=Home&content=&content%5B0%5D%5Btype%5D=gallery&content%5B0%5D%5Bdata%5D%5Bcaption%5D=Trip\
          &content%5B0%5D%5Bdata%5D%5Bitems%5D=&_ignite_op=add%3Acontent.0.data.items",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(r#"name="content[0][data][items][0][url]""#),
         "{html}"
@@ -158,8 +159,8 @@ fn a_picked_block_shows_its_own_sub_fields_and_a_nested_repeater_adds_rows() {
 #[test]
 fn blocks_are_saved_as_type_and_data_and_errors_show_under_the_block_inputs() {
     let _guard = reset();
-    let data = setup();
     let client = signed_in(None);
+    let data = setup(&client);
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
@@ -187,7 +188,9 @@ fn blocks_are_saved_as_type_and_data_and_errors_show_under_the_block_inputs() {
          &content%5B1%5D%5Bdata%5D%5Bitems%5D=\
          &content%5B1%5D%5Bdata%5D%5Bitems%5D%5B0%5D%5Burl%5D=https%3A%2F%2Fexample.com%2Fa.jpg",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     let stored: Value =
         serde_json::from_str(data.value(1, "content").as_str().expect("JSON text")).unwrap();
@@ -203,8 +206,8 @@ fn blocks_are_saved_as_type_and_data_and_errors_show_under_the_block_inputs() {
 #[test]
 fn the_picker_hides_at_the_most_blocks() {
     let _guard = reset();
-    setup();
     let client = signed_in(None);
+    setup(&client);
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (_, html) = post(
         &client,
@@ -212,7 +215,9 @@ fn the_picker_hides_at_the_most_blocks() {
         "title=Home&content=&content%5B0%5D%5Btype%5D=heading&content%5B1%5D%5Btype%5D=heading\
          &_ignite_op=add%3Acontent%3Aheading",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(!html.contains(r#"name="content[2][type]""#), "{html}");
     assert!(!html.contains("Add to Content</summary>"));
     assert!(html.contains(r#"value="up:content.1""#));

@@ -1395,6 +1395,20 @@ pub(crate) struct MediaView {
 pub(crate) struct FormChoices {
     pub(crate) lookups: HashMap<String, Vec<(String, String)>>,
     pub(crate) media: HashMap<i64, MediaItem>,
+    /// Whether the app registered a media library (see `ignite_core::Registries::register_media_library`).
+    pub(crate) has_media_library: bool,
+    /// The media library's browse page, which a media field links to (see `MediaLibrary::browse_url`).
+    pub(crate) media_browse_url: Option<String>,
+}
+
+impl FormChoices {
+    /// Sets the media library state of the app these choices are for.
+    pub(crate) fn with_library(mut self, registries: &ignite_core::Registries) -> Self {
+        let library = registries.media_library();
+        self.has_media_library = library.is_some();
+        self.media_browse_url = library.and_then(|library| library.browse_url());
+        self
+    }
 }
 
 impl FieldView {
@@ -1408,6 +1422,8 @@ impl FieldView {
         errors: &FieldErrors,
         lookup: &[(String, String)],
         media: &HashMap<i64, MediaItem>,
+        has_media_library: bool,
+        browse_url: Option<&str>,
     ) -> Self {
         let (input_type, is_textarea, is_checkbox, is_select) = match field.kind {
             FieldKindDef::Text => ("text", false, false, false),
@@ -1492,15 +1508,10 @@ impl FieldView {
                 .collect(),
             _ => Vec::new(),
         };
-        let library = if field.kind.uses_media() {
-            ignite_core::media_library()
-        } else {
-            None
+        let browse_url = match browse_url {
+            Some(url) if field.kind.uses_media() => url.to_string(),
+            _ => String::new(),
         };
-        let browse_url = library
-            .as_ref()
-            .and_then(|library| library.browse_url())
-            .unwrap_or_default();
         let (schema, hint) = match &field.kind {
             FieldKindDef::Repeater(_)
             | FieldKindDef::Group(_)
@@ -1530,7 +1541,7 @@ impl FieldView {
             options,
             link,
             media,
-            has_media_library: library.is_some(),
+            has_media_library: has_media_library && field.kind.uses_media(),
             has_browse_url: !browse_url.is_empty(),
             browse_url,
             schema,
@@ -1759,7 +1770,15 @@ pub(crate) fn field_views_with(
                 .get(&f.name)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            FieldView::new(f, form, errors, lookup, &choices.media)
+            FieldView::new(
+                f,
+                form,
+                errors,
+                lookup,
+                &choices.media,
+                choices.has_media_library,
+                choices.media_browse_url.as_deref(),
+            )
         })
         .collect()
 }
@@ -2083,7 +2102,15 @@ fn leaf_view(
         .or_else(|| context.choices.lookups.get(&place.schema))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let mut view = FieldView::new(&def, &form, &errors, lookup, &context.choices.media);
+    let mut view = FieldView::new(
+        &def,
+        &form,
+        &errors,
+        lookup,
+        &context.choices.media,
+        context.choices.has_media_library,
+        context.choices.media_browse_url.as_deref(),
+    );
     view.live = context.conditions.is_live(&place.schema);
     view
 }
@@ -2356,9 +2383,12 @@ pub(crate) fn live_values(
 }
 
 /// The editor script a form loads: the registered one, when the form has a wysiwyg field.
-pub(crate) fn editor_for(fields: &[FieldDef]) -> Option<String> {
+pub(crate) fn editor_for(
+    registries: &ignite_core::Registries,
+    fields: &[FieldDef],
+) -> Option<String> {
     if fields.iter().any(|f| f.kind == FieldKindDef::Wysiwyg) {
-        ignite_core::editor_script()
+        registries.editor_script()
     } else {
         None
     }
@@ -2429,6 +2459,8 @@ mod tests {
             &FieldErrors::new(),
             &[],
             &HashMap::new(),
+            false,
+            None,
         );
         assert!(view.is.image);
         assert!(!view.has_media_library);
@@ -2443,6 +2475,8 @@ mod tests {
             &FieldErrors::new(),
             &[],
             &HashMap::new(),
+            false,
+            None,
         );
         let ids: Vec<&str> = gallery.media.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["3", "8"]);
@@ -2459,6 +2493,8 @@ mod tests {
             &FieldErrors::new(),
             &[],
             &HashMap::new(),
+            false,
+            None,
         );
         assert_eq!(link.link.url, "https://example.com");
         assert_eq!(link.link.title, "Go");
@@ -2474,6 +2510,8 @@ mod tests {
             &FieldErrors::new(),
             &choices,
             &HashMap::new(),
+            false,
+            None,
         );
         let selected: Vec<bool> = related.options.iter().map(|o| o.selected).collect();
         assert_eq!(

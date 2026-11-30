@@ -9,11 +9,9 @@ mod common;
 use common::memory::Memory;
 use common::*;
 use ignite_core::layout::Tab;
-use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, FieldDef, FieldKindDef, FormLayout,
-    RuntimeResource, Section, Tabs,
-};
+use ignite_core::{ColumnDef, FieldDef, FieldKindDef, FormLayout, RuntimeResource, Section, Tabs};
 use rocket::http::{ContentType, Status};
+use rocket::local::blocking::Client;
 use serde_json::json;
 
 const SLUG: &str = "tb-types";
@@ -29,25 +27,25 @@ fn field(name: &str, label: &str) -> FieldDef {
 
 /// Post types whose form has a General, a Labels and an Advanced tab. The Advanced tab's only
 /// field is hidden from users who may not `types.advanced`.
-fn setup(tabs: Tabs) -> Memory {
+fn setup(client: &Client, tabs: Tabs) -> Memory {
     let data = Memory::default();
-    let _ = unregister_runtime(SLUG);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Post types", "Post type", data.clone())
-            .field(field("plural", "Plural label"))
-            .field(field("description", "Description"))
-            .field(field("menu_name", "Menu name"))
-            .field(field("rest_base", "REST base"))
-            .visible("rest_base", |form| form.user().can("types.advanced"))
-            .form_layout(FormLayout::new().schema([tabs]))
-            .column(ColumnDef {
-                key: "plural".into(),
-                label: "Plural label".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Post types", "Post type", data.clone())
+                .field(field("plural", "Plural label"))
+                .field(field("description", "Description"))
+                .field(field("menu_name", "Menu name"))
+                .field(field("rest_base", "REST base"))
+                .visible("rest_base", |form| form.user().can("types.advanced"))
+                .form_layout(FormLayout::new().schema([tabs]))
+                .column(ColumnDef {
+                    key: "plural".into(),
+                    label: "Plural label".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     data
 }
 
@@ -62,7 +60,8 @@ fn tabs() -> Tabs {
 #[test]
 fn the_first_tab_is_open_and_each_tab_renders_its_fields_together() {
     let _guard = reset();
-    setup(tabs());
+    let client = signed_in(None);
+    setup(&client, tabs());
     // A user who may not see the Advanced tab's field: an editor with the resource's abilities.
     let t = test_db();
     t.run(async {
@@ -76,7 +75,6 @@ fn the_first_tab_is_open_and_each_tab_renders_its_fields_together() {
             .await
             .unwrap();
     });
-    let client = signed_in(None);
     let html = client
         .get(format!("/admin/{SLUG}/new"))
         .dispatch()
@@ -121,13 +119,18 @@ fn the_first_tab_is_open_and_each_tab_renders_its_fields_together() {
                 .unwrap();
         }
     });
-    let editor = signed_in_as(None, "ed@example.test", PASSWORD);
+    // The editor's app is its own, so the resource is registered on it too.
+    let editor = client_with(|ignite| ignite);
+    setup(&editor, tabs());
+    common::sign_in(&editor, "/admin", "ed@example.test", PASSWORD);
     let html = editor
         .get(format!("/admin/{SLUG}/new"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(html.contains("Labels</a>"), "{html}");
     assert!(!html.contains("Advanced</a>"));
     assert!(!html.contains(r#"data-ignite-field="rest_base""#));
@@ -136,14 +139,16 @@ fn the_first_tab_is_open_and_each_tab_renders_its_fields_together() {
 #[test]
 fn active_tab_opens_another_tab() {
     let _guard = reset();
-    setup(tabs().active_tab(2));
     let client = signed_in(None);
+    setup(&client, tabs().active_tab(2));
     let html = client
         .get(format!("/admin/{SLUG}/new"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(html.contains(r#"aria-selected="false" data-ignite-tab="ignite-tabs-1-1">General</a>"#));
     assert!(html.contains(r#"aria-selected="true" data-ignite-tab="ignite-tabs-1-2">Labels</a>"#));
     assert!(html.contains(r#"id="ignite-tabs-1-1" aria-labelledby="ignite-tabs-1-1-tab" hidden>"#));
@@ -152,8 +157,8 @@ fn active_tab_opens_another_tab() {
 #[test]
 fn a_save_sends_the_fields_of_every_tab() {
     let _guard = reset();
-    let data = setup(tabs());
     let client = signed_in(None);
+    let data = setup(&client, tabs());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let status = client
         .post(format!("/admin/{SLUG}"))
@@ -164,7 +169,9 @@ fn a_save_sends_the_fields_of_every_tab() {
         ))
         .dispatch()
         .status();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     let row = &data.rows()[0];
     assert_eq!(row["plural"], json!("Books"));

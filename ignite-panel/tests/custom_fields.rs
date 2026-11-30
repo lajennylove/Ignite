@@ -6,10 +6,9 @@
 
 mod common;
 
-use common::{reset, test_db, with_token, EMAIL, PASSWORD};
+use common::{registries_of, reset, test_db, with_token, EMAIL, PASSWORD};
 use ignite_core::{
-    register_editor, register_media_library, Block, Database, Field, FieldKind, IgniteResource,
-    MediaItem, MediaLibrary, RuntimeFuture,
+    Block, Database, Field, FieldKind, IgniteResource, MediaItem, MediaLibrary, RuntimeFuture,
 };
 use ignite_panel::Ignite;
 use orbit_orm::{Model, OrbitModel};
@@ -122,10 +121,8 @@ impl MediaLibrary for Library {
 }
 
 /// Resets the shared database and creates the `landing_pages` table.
-fn setup() -> std::sync::MutexGuard<'static, ()> {
+fn setup() -> (std::sync::MutexGuard<'static, ()>, Client) {
     let guard = reset();
-    register_editor("/vendor/editor/init.js");
-    register_media_library(Library);
     let conn = test_db();
     conn.exec("DROP TABLE IF EXISTS landing_pages");
     conn.exec(
@@ -135,7 +132,10 @@ fn setup() -> std::sync::MutexGuard<'static, ()> {
          cta TEXT NULL, body TEXT NULL, parent VARCHAR(20) NULL, related TEXT NULL, \
          slides TEXT NULL, content TEXT NULL)",
     );
-    guard
+    let client = signed_in();
+    registries_of(&client).register_editor("/vendor/editor/init.js");
+    registries_of(&client).register_media_library(Library);
+    (guard, client)
 }
 
 fn signed_in() -> Client {
@@ -227,8 +227,7 @@ fn stored_page() -> LandingPage {
 
 #[test]
 fn each_new_type_renders_through_its_partial() {
-    let _guard = setup();
-    let client = signed_in();
+    let (_guard, client) = setup();
 
     let form = client
         .get("/admin/landing_pages/new")
@@ -259,8 +258,7 @@ fn each_new_type_renders_through_its_partial() {
 
 #[test]
 fn invalid_values_of_the_new_types_are_refused() {
-    let _guard = setup();
-    let client = signed_in();
+    let (_guard, client) = setup();
 
     let (status, body) = post(
         &client,
@@ -300,8 +298,7 @@ fn invalid_values_of_the_new_types_are_refused() {
 
 #[test]
 fn valid_values_are_stored_and_the_edit_form_shows_them_again() {
-    let _guard = setup();
-    let client = signed_in();
+    let (_guard, client) = setup();
 
     let (status, body) = post(&client, &page_form(&[]));
     assert_eq!(status, Status::SeeOther, "{body}");
@@ -369,8 +366,7 @@ fn valid_values_are_stored_and_the_edit_form_shows_them_again() {
 
 #[test]
 fn clearing_a_relationship_and_a_link_stores_null() {
-    let _guard = setup();
-    let client = signed_in();
+    let (_guard, client) = setup();
     assert_eq!(post(&client, &page_form(&[])).0, Status::SeeOther);
 
     // A relationship with nothing chosen sends only its hidden blank value; a link with
@@ -397,8 +393,7 @@ fn clearing_a_relationship_and_a_link_stores_null() {
 
 #[test]
 fn a_link_takes_a_relative_url_and_a_url_a_protocol_relative_one() {
-    let _guard = setup();
-    let client = signed_in();
+    let (_guard, client) = setup();
 
     let (status, body) = post(
         &client,

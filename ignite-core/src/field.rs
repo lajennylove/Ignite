@@ -59,7 +59,7 @@ pub enum FieldKind {
     Link,
     /// Rich text, as Filament's `RichEditor`. The panel renders a textarea marked with
     /// `data-ignite-editor`, and loads the editor script the app registers with
-    /// [`register_editor`](crate::register_editor). Ignite bundles no editor. The value is
+    /// [`Registries::register_editor`](crate::Registries::register_editor). Ignite bundles no editor. The value is
     /// the submitted HTML, unchanged.
     Wysiwyg,
     /// One post, chosen from options loaded each time the form is shown, as a

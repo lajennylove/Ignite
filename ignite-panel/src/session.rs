@@ -442,7 +442,7 @@ async fn policy_refusals(
     }
     for resource in registry.all() {
         let slug = resource.slug();
-        if ignite_core::policy(slug).is_none() {
+        if registry.registries.policy(slug).is_none() {
             continue;
         }
         for action in [Action::ViewAny, Action::Create] {
@@ -450,7 +450,9 @@ async fn policy_refusals(
                 .required_abilities(action)
                 .iter()
                 .all(|name| user.can(name));
-            if held && !authz::policy_allows(db, slug, user, action, None).await? {
+            if held
+                && !authz::policy_allows(db, &registry.registries, slug, user, action, None).await?
+            {
                 refused.insert(authz::ability(slug, action));
             }
         }

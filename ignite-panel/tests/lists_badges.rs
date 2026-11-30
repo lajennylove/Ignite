@@ -7,9 +7,8 @@ mod common;
 use common::snapshots::{assert_snapshot, page};
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, BadgeColor, ColumnBadges, ColumnDef, Database, FieldDef,
-    FieldKindDef, IgniteResource, ListQuery, Page, Row, RuntimeData, RuntimeFuture,
-    RuntimeResource,
+    BadgeColor, ColumnBadges, ColumnDef, Database, FieldDef, FieldKindDef, IgniteResource,
+    ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource,
 };
 use ignite_panel::Ignite;
 use orbit_orm::OrbitModel;
@@ -166,32 +165,33 @@ impl RuntimeData for Tasks {
 #[test]
 fn a_runtime_resource_shows_badge_columns() {
     let _guard = reset();
+    let client = signed_in(None);
     let column = |key: &str, label: &str| ColumnDef {
         key: key.into(),
         label: label.into(),
         sortable: false,
         searchable: false,
     };
-    register_runtime(
-        RuntimeResource::new("badge_tasks", "Tasks", "Task", Tasks)
-            .field(FieldDef {
-                name: "title".into(),
-                label: "Title".into(),
-                kind: FieldKindDef::Text,
-                required: true,
-            })
-            .column(column("title", "Title"))
-            .column(column("state", "State"))
-            .badge_color("state", |state| {
-                if state == "late" {
-                    BadgeColor::Danger
-                } else {
-                    BadgeColor::Info
-                }
-            }),
-    )
-    .expect("register");
-    let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("badge_tasks", "Tasks", "Task", Tasks)
+                .field(FieldDef {
+                    name: "title".into(),
+                    label: "Title".into(),
+                    kind: FieldKindDef::Text,
+                    required: true,
+                })
+                .column(column("title", "Title"))
+                .column(column("state", "State"))
+                .badge_color("state", |state| {
+                    if state == "late" {
+                        BadgeColor::Danger
+                    } else {
+                        BadgeColor::Info
+                    }
+                }),
+        )
+        .expect("register");
     let page = client
         .get("/admin/badge_tasks")
         .dispatch()
@@ -199,5 +199,7 @@ fn a_runtime_resource_shows_badge_columns() {
         .unwrap();
     assert!(page.contains("<td>Write</td>"));
     assert!(page.contains("<td><span class=\"ig-badge ig-badge-danger\">late</span></td>"));
-    unregister_runtime("badge_tasks").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("badge_tasks")
+        .expect("unregister");
 }

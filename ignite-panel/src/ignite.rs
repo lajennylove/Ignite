@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ignite_core::{
-    Database, Field, FormWidget, IgniteResource, ListWidget, RegisteredResource, RuntimeResource,
-    StatsOverviewWidget,
+    Database, Field, FormWidget, IgniteResource, ListWidget, RegisteredResource, Registries,
+    RuntimeResource, StatsOverviewWidget,
 };
 use orbit_orm::{PoolOptions, Transaction};
 use rocket::catchers;
@@ -60,6 +60,8 @@ pub(crate) struct Registry {
     /// The URL prefix, without a trailing slash, such as `/admin`.
     pub(crate) mount: String,
     pub(crate) resources: Vec<Arc<dyn Erased>>,
+    /// The app's registries: its runtime resources, policies, editor script and media library.
+    pub(crate) registries: Registries,
     /// The fields the app adds to every profile.
     pub(crate) profile_fields: Vec<Field>,
     /// The key that signs the session and flash cookies.
@@ -109,22 +111,27 @@ pub(crate) enum DashboardWidget {
 
 impl Registry {
     /// Finds the resource at `slug`: a static resource first, then a runtime resource from
-    /// [`ignite_core::register_runtime`]. The registry is read on each call, so a runtime
+    /// [`Registries::register_runtime`]. The registry is read on each call, so a runtime
     /// resource is found from the request after it is registered, and not after it is removed.
     pub(crate) fn find(&self, slug: &str) -> Option<Arc<dyn Erased>> {
         if let Some(found) = self.resources.iter().find(|r| r.slug() == slug) {
             return Some(found.clone());
         }
-        ignite_core::runtime_resource(slug)
-            .map(|registered| Arc::new(RuntimeAdapter(registered)) as Arc<dyn Erased>)
+        self.registries.runtime_resource(slug).map(|registered| {
+            Arc::new(RuntimeAdapter(registered, self.registries.clone())) as Arc<dyn Erased>
+        })
     }
 
     /// Every resource, for the navigation and the dashboard: the static resources in the
     /// order they were added, then the runtime resources in the order they were registered.
     pub(crate) fn all(&self) -> Vec<Arc<dyn Erased>> {
-        let runtime = ignite_core::runtime_resources()
+        let runtime = self
+            .registries
+            .runtime_resources()
             .into_iter()
-            .map(|registered| Arc::new(RuntimeAdapter(registered)) as Arc<dyn Erased>);
+            .map(|registered| {
+                Arc::new(RuntimeAdapter(registered, self.registries.clone())) as Arc<dyn Erased>
+            });
         self.resources.iter().cloned().chain(runtime).collect()
     }
 
@@ -142,7 +149,9 @@ impl Registry {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             let mut missing: Vec<String> = Vec::new();
-            for name in ignite_core::runtime_resources()
+            for name in self
+                .registries
+                .runtime_resources()
                 .iter()
                 .flat_map(|r| r.ability_names())
             {
@@ -173,6 +182,7 @@ impl Registry {
 /// then attach [`fairing`](Self::fairing) to a Rocket instance.
 pub struct Ignite {
     database_url: String,
+    registries: Registries,
     mount: String,
     resources: Vec<Arc<dyn Erased>>,
     profile_fields: Vec<Field>,
@@ -244,13 +254,15 @@ impl Ignite {
             );
         }
 
+        let registries = Registries::new();
         // A runtime resource cannot take the slug of one of the panel's pages.
-        if let Err(error) = ignite_core::reserve_slugs(RESERVED_SLUGS) {
+        if let Err(error) = registries.reserve_slugs(RESERVED_SLUGS) {
             panic!("{error}: it is reserved for the panel's own routes");
         }
 
         Ignite {
             database_url,
+            registries: registries.clone(),
             mount: DEFAULT_MOUNT.to_string(),
             resources: Vec::new(),
             profile_fields: Vec::new(),
@@ -283,6 +295,14 @@ impl Ignite {
     ///
     /// Panics if another resource, static or runtime, already uses the same slug, or if the
     /// slug is one the panel reserves for its own routes, such as `profile` or `login`.
+    /// The app's registries. Its runtime resources, policies, editor script and media library are
+    /// registered on this handle, and only this app sees them: a second [`Ignite`] in the same
+    /// process has its own. Clone it to keep a handle for later, such as to add a runtime
+    /// resource while the app serves.
+    pub fn registries(&self) -> Registries {
+        self.registries.clone()
+    }
+
     pub fn resource<R: IgniteResource>(mut self) -> Self {
         assert!(
             !RESERVED_SLUGS.contains(&R::SLUG),
@@ -295,10 +315,11 @@ impl Ignite {
             R::SLUG
         );
         // A runtime resource registered later cannot take this slug.
-        if let Err(error) = ignite_core::reserve_slugs(&[R::SLUG]) {
+        if let Err(error) = self.registries.reserve_slugs(&[R::SLUG]) {
             panic!("{error}: a runtime resource has it, so the static resource cannot");
         }
-        self.resources.push(Arc::new(Adapter::<R>::new()));
+        self.resources
+            .push(Arc::new(Adapter::<R>::new(self.registries.clone())));
         self
     }
 
@@ -307,7 +328,7 @@ impl Ignite {
     /// registered when the app starts and its slug is reserved. The panel's Users and Roles
     /// screens are added this way (see [`crate::screens`]), so an app can extend them with the
     /// [`RuntimeResource`] builder first. To add and remove resources while the panel serves,
-    /// use [`ignite_core::register_runtime`] instead.
+    /// use [`Registries::register_runtime`] instead.
     ///
     /// # Panics
     ///
@@ -325,11 +346,13 @@ impl Ignite {
         );
         let registered =
             RegisteredResource::new(resource).unwrap_or_else(|error| panic!("{error}"));
-        if let Err(error) = ignite_core::reserve_slugs(&[slug.as_str()]) {
+        if let Err(error) = self.registries.reserve_slugs(&[slug.as_str()]) {
             panic!("{error}: a runtime resource has it");
         }
-        self.resources
-            .push(Arc::new(RuntimeAdapter(Arc::new(registered))));
+        self.resources.push(Arc::new(RuntimeAdapter(
+            Arc::new(registered),
+            self.registries.clone(),
+        )));
         self
     }
 
@@ -785,6 +808,7 @@ impl Ignite {
     pub fn fairing(self) -> PanelFairing {
         let Ignite {
             database_url,
+            registries,
             mount,
             resources,
             profile_fields,
@@ -844,9 +868,12 @@ impl Ignite {
             if let Err(error) = crate::authz::seed_roles(&db, &roles).await {
                 rocket::error!("ignite: could not create the app's roles: {error}");
             }
+            // The handle is managed too, so a test or an app can reach its registries as state.
+            let registries_state = registries.clone();
             let registry = Registry {
                 mount: mount.clone(),
                 resources,
+                registries,
                 profile_fields,
                 secret,
                 csrf_exempt,
@@ -873,6 +900,7 @@ impl Ignite {
             };
             Ok(rocket
                 .manage(db)
+                .manage(registries_state)
                 .manage(registry)
                 .register(
                     "/",

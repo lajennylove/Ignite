@@ -9,7 +9,7 @@
 //!   roles, in the tables `roles`, `permissions`, `role_permission` and `role_user`.
 //! - The role `super-admin` passes every check.
 //! - A resource can also have a [`Policy`](ignite_core::Policy), registered with
-//!   [`ignite_core::register_policy`], which decides each action for the user and the record
+//!   [`Registries::register_policy`], which decides each action for the user and the record
 //!   after the ability, as a Laravel policy does. The resource's queries are given the
 //!   signed-in [`ActingUser`], so they can restrict its records to the user.
 //!
@@ -134,6 +134,7 @@ impl Abilities {
 /// row.
 pub(crate) async fn policy_allows(
     db: &Database,
+    registries: &ignite_core::Registries,
     slug: &str,
     user: &ActingUser,
     action: Action,
@@ -142,7 +143,7 @@ pub(crate) async fn policy_allows(
     if user.is_super_admin() {
         return Ok(true);
     }
-    let Some(policy) = ignite_core::policy(slug) else {
+    let Some(policy) = registries.policy(slug) else {
         return Ok(true);
     };
     let empty = Row::new();

@@ -8,10 +8,7 @@ mod common;
 
 use common::memory::Memory;
 use common::*;
-use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, FieldDef, FieldKindDef, RepeaterSettings,
-    RuntimeResource,
-};
+use ignite_core::{ColumnDef, FieldDef, FieldKindDef, RepeaterSettings, RuntimeResource};
 use rocket::http::{ContentType, Status};
 use rocket::local::blocking::Client;
 use serde_json::{json, Value};
@@ -28,42 +25,42 @@ fn field(name: &str, label: &str, kind: FieldKindDef, required: bool) -> FieldDe
 }
 
 /// Teams with a name and a repeater of members: a required name, a role and an admin box.
-fn setup(rows: Vec<Value>) -> Memory {
+fn setup(client: &Client, rows: Vec<Value>) -> Memory {
     let data = Memory::with(rows);
-    let _ = unregister_runtime(SLUG);
     let role = FieldKindDef::Select(vec![
         ("dev".into(), "Developer".into()),
         ("pm".into(), "Manager".into()),
     ]);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Teams", "Team", data.clone())
-            .field(field("title", "Title", FieldKindDef::Text, true))
-            .field(field(
-                "members",
-                "Members",
-                FieldKindDef::Repeater(vec![
-                    field("name", "Name", FieldKindDef::Text, true),
-                    field("role", "Role", role, false),
-                    field("admin", "Admin", FieldKindDef::Checkbox, false),
-                ]),
-                false,
-            ))
-            .repeater(
-                "members",
-                RepeaterSettings::new()
-                    .min_items(1)
-                    .max_items(3)
-                    .item_label("name")
-                    .add_action_label("Add member"),
-            )
-            .column(ColumnDef {
-                key: "title".into(),
-                label: "Title".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Teams", "Team", data.clone())
+                .field(field("title", "Title", FieldKindDef::Text, true))
+                .field(field(
+                    "members",
+                    "Members",
+                    FieldKindDef::Repeater(vec![
+                        field("name", "Name", FieldKindDef::Text, true),
+                        field("role", "Role", role, false),
+                        field("admin", "Admin", FieldKindDef::Checkbox, false),
+                    ]),
+                    false,
+                ))
+                .repeater(
+                    "members",
+                    RepeaterSettings::new()
+                        .min_items(1)
+                        .max_items(3)
+                        .item_label("name")
+                        .add_action_label("Add member"),
+                )
+                .column(ColumnDef {
+                    key: "title".into(),
+                    label: "Title".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     data
 }
 
@@ -84,14 +81,16 @@ fn members(data: &Memory, id: i64) -> Value {
 #[test]
 fn the_create_form_renders_the_repeater_with_its_add_button() {
     let _guard = reset();
-    setup(Vec::new());
     let client = signed_in(None);
+    setup(&client, Vec::new());
     let html = client
         .get(format!("/admin/{SLUG}/new"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(r#"data-ignite-field="members" data-ignite-structure="repeater""#),
         "{html}"
@@ -112,15 +111,17 @@ fn the_create_form_renders_the_repeater_with_its_add_button() {
 #[test]
 fn the_add_button_shows_a_blank_row_and_saves_nothing() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
         &format!("/admin/{SLUG}/new/live"),
         "title=Core&members=&members%5B0%5D%5B_ignite_row%5D=1&members%5B0%5D%5Bname%5D=Ada&_ignite_op=add%3Amembers",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::Ok);
     assert!(data.rows().is_empty(), "nothing saved");
     assert!(
@@ -141,8 +142,8 @@ fn the_add_button_shows_a_blank_row_and_saves_nothing() {
 #[test]
 fn rows_are_saved_as_one_json_list_in_their_order() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
@@ -151,7 +152,9 @@ fn rows_are_saved_as_one_json_list_in_their_order() {
          &members%5B1%5D%5B_ignite_row%5D=1&members%5B1%5D%5Bname%5D=Bo&members%5B1%5D%5Brole%5D=pm\
          &members%5B0%5D%5B_ignite_row%5D=1&members%5B0%5D%5Bname%5D=Ada&members%5B0%5D%5Badmin%5D=on",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther, "{html}");
     assert_eq!(
         members(&data, 1),
@@ -165,8 +168,8 @@ fn rows_are_saved_as_one_json_list_in_their_order() {
 #[test]
 fn a_sub_field_error_shows_under_the_rows_input() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
@@ -174,7 +177,9 @@ fn a_sub_field_error_shows_under_the_rows_input() {
         "title=Core&members=&members%5B0%5D%5B_ignite_row%5D=1&members%5B0%5D%5Bname%5D=Ada\
          &members%5B1%5D%5B_ignite_row%5D=1&members%5B1%5D%5Bname%5D=&members%5B1%5D%5Brole%5D=ceo",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::UnprocessableEntity);
     assert!(data.rows().is_empty());
     let name = html
@@ -199,8 +204,8 @@ fn a_sub_field_error_shows_under_the_rows_input() {
 #[test]
 fn min_and_max_items_bound_the_rows() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(&client, &format!("/admin/{SLUG}"), "title=Core&members=");
     assert_eq!(status, Status::UnprocessableEntity);
@@ -229,7 +234,9 @@ fn min_and_max_items_bound_the_rows() {
         &format!("/admin/{SLUG}/new/live"),
         &format!("title=Core&members={three}&_ignite_op=add%3Amembers"),
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(!html.contains(r#"name="members[3][name]""#), "{html}");
     assert!(!html.contains("Add member</button>"));
     assert!(data.rows().is_empty());
@@ -238,12 +245,15 @@ fn min_and_max_items_bound_the_rows() {
 #[test]
 fn the_edit_form_shows_the_stored_rows_and_moves_them() {
     let _guard = reset();
-    let data = setup(vec![json!({
-        "id": 1,
-        "title": "Core",
-        "members": r#"[{"name":"Ada","admin":true},{"name":"Bo","role":"pm"}]"#,
-    })]);
     let client = signed_in(None);
+    let data = setup(
+        &client,
+        vec![json!({
+            "id": 1,
+            "title": "Core",
+            "members": r#"[{"name":"Ada","admin":true},{"name":"Bo","role":"pm"}]"#,
+        })],
+    );
     let html = client
         .get(format!("/admin/{SLUG}/1/edit"))
         .dispatch()
@@ -283,7 +293,9 @@ fn the_edit_form_shows_the_stored_rows_and_moves_them() {
         &format!("/admin/{SLUG}/1/edit/live"),
         "title=Core&members=&members%5B0%5D%5Bname%5D=Bo&members%5B1%5D%5Bname%5D=Ada&_ignite_op=delete%3Amembers.0",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(html.contains(r#"name="members[0][name]" type="text"  value="Ada""#));
     assert!(!html.contains(r#"name="members[1][name]""#));
 }
@@ -291,15 +303,17 @@ fn the_edit_form_shows_the_stored_rows_and_moves_them() {
 #[test]
 fn a_repeater_sent_as_json_text_still_saves() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, _) = post(
         &client,
         &format!("/admin/{SLUG}"),
         "title=Core&members=%5B%7B%22name%22%3A%22Ada%22%7D%5D",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     assert_eq!(members(&data, 1), json!([{"name": "Ada"}]));
 }

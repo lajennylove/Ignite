@@ -7,8 +7,8 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, Database, FieldDef, FieldKindDef,
-    IgniteResource, ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource, Tab,
+    ColumnDef, Database, FieldDef, FieldKindDef, IgniteResource, ListQuery, Page, Row, RuntimeData,
+    RuntimeFuture, RuntimeResource, Tab,
 };
 use ignite_panel::Ignite;
 use orbit_orm::OrbitModel;
@@ -273,22 +273,20 @@ fn notes_resource(slug: &str) -> RuntimeResource {
 #[test]
 fn a_runtime_resource_takes_both_options() {
     let _guard = reset();
-    for slug in [
-        "count_notes",
-        "count_searched",
-        "count_every",
-        "count_default",
-    ] {
-        let _ = unregister_runtime(slug);
-    }
-    register_runtime(notes_resource("count_notes")).expect("register");
-    register_runtime(notes_resource("count_searched").tab_counts_follow_search(true))
-        .expect("register");
-    register_runtime(notes_resource("count_every").hide_empty_tabs(false)).expect("register");
-    // The default tab is empty: it renders all the same.
-    register_runtime(notes_resource("count_default").default_active_tab("pending"))
-        .expect("register");
     let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(notes_resource("count_notes"))
+        .expect("register");
+    registries_of(&client)
+        .register_runtime(notes_resource("count_searched").tab_counts_follow_search(true))
+        .expect("register");
+    registries_of(&client)
+        .register_runtime(notes_resource("count_every").hide_empty_tabs(false))
+        .expect("register");
+    // The default tab is empty: it renders all the same.
+    registries_of(&client)
+        .register_runtime(notes_resource("count_default").default_active_tab("pending"))
+        .expect("register");
 
     let page = body(&client, "/admin/count_notes?q=Ship");
     assert_eq!(count(&page, "All"), Some(2), "{page}");
@@ -316,6 +314,8 @@ fn a_runtime_resource_takes_both_options() {
         "count_every",
         "count_default",
     ] {
-        unregister_runtime(slug).expect("unregister");
+        registries_of(&client)
+            .unregister_runtime(slug)
+            .expect("unregister");
     }
 }

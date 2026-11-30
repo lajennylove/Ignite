@@ -10,7 +10,7 @@ use ignite_core::structure::with_hidden_sub_fields;
 use ignite_core::{
     ActingUser, BulkAction, ColumnBadges, ColumnDef, Database, FieldConditions, FieldDef,
     FieldErrors, FieldKindDef, FormContext, FormInput, FormLayout, IgniteResource, LatestRecords,
-    ListFilter, ListQuery, RegisteredResource, Repeaters, Row, RowAction, Stat, Tab,
+    ListFilter, ListQuery, RegisteredResource, Registries, Repeaters, Row, RowAction, Stat, Tab,
 };
 use orbit_orm::Error;
 use serde::Serialize;
@@ -20,6 +20,9 @@ use serde_json::Value;
 #[rocket::async_trait]
 pub(crate) trait Erased: Send + Sync {
     fn slug(&self) -> &str;
+
+    /// The registries of the app this resource belongs to.
+    fn registries(&self) -> &Registries;
     fn title(&self) -> &str;
     fn singular(&self) -> &str;
     fn per_page(&self) -> i64;
@@ -181,11 +184,13 @@ pub(crate) struct Adapter<R> {
     bulk_actions: Vec<BulkAction>,
     hide_default_delete_when: Option<ListFilter>,
     resource: PhantomData<fn() -> R>,
+    registries: Registries,
 }
 
 impl<R: IgniteResource> Adapter<R> {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(registries: Registries) -> Self {
         Adapter {
+            registries,
             fields: R::fields().iter().copied().map(FieldDef::from).collect(),
             columns: R::columns().iter().copied().map(ColumnDef::from).collect(),
             conditions: R::conditions(),
@@ -241,6 +246,10 @@ fn static_keys<R: IgniteResource>() -> Vec<(&'static str, &'static str)> {
 
 #[rocket::async_trait]
 impl<R: IgniteResource> Erased for Adapter<R> {
+    fn registries(&self) -> &Registries {
+        &self.registries
+    }
+
     fn slug(&self) -> &str {
         R::SLUG
     }
@@ -381,7 +390,16 @@ impl<R: IgniteResource> Erased for Adapter<R> {
             hidden,
             R::SLUG,
         )?;
-        match checked::<R>(db, user, &shown(&self.fields, hidden), &form, validated).await? {
+        match checked::<R>(
+            db,
+            &self.registries,
+            user,
+            &shown(&self.fields, hidden),
+            &form,
+            validated,
+        )
+        .await?
+        {
             Ok(input) => match R::create_for(db, user, input).await {
                 Ok(record) => to_json(record).map(Ok),
                 Err(error) => unique_violation(error, R::SLUG, &static_keys::<R>()).map(Err),
@@ -407,7 +425,16 @@ impl<R: IgniteResource> Erased for Adapter<R> {
             hidden,
             R::SLUG,
         )?;
-        match checked::<R>(db, user, &shown(&self.fields, hidden), &form, validated).await? {
+        match checked::<R>(
+            db,
+            &self.registries,
+            user,
+            &shown(&self.fields, hidden),
+            &form,
+            validated,
+        )
+        .await?
+        {
             Ok(input) => match R::update_for(db, user, id, input).await {
                 Ok(record) => to_json(record).map(Ok),
                 Err(error) => unique_violation(error, R::SLUG, &static_keys::<R>()).map(Err),
@@ -455,6 +482,7 @@ impl<R: IgniteResource> Erased for Adapter<R> {
 /// keeps it. The database is read only for the fields the form submits.
 async fn checked<R: IgniteResource>(
     db: &Database,
+    registries: &Registries,
     user: &ActingUser,
     fields: &[FieldDef],
     form: &FormInput,
@@ -465,7 +493,7 @@ async fn checked<R: IgniteResource>(
         R::options_for(db, user, &field).await
     })
     .await?;
-    let errors = media_errors(db, fields, form, errors).await?;
+    let errors = media_errors(db, registries, fields, form, errors).await?;
     Ok(if errors.is_empty() {
         validated
     } else {
@@ -719,11 +747,12 @@ pub(crate) fn media_ids(fields: &[FieldDef], form: &FormInput) -> Vec<i64> {
 /// are only checked as numbers, by validation.
 pub(crate) async fn media_errors(
     db: &Database,
+    registries: &Registries,
     fields: &[FieldDef],
     form: &FormInput,
     mut errors: FieldErrors,
 ) -> Result<FieldErrors, Error> {
-    let Some(library) = ignite_core::media_library() else {
+    let Some(library) = registries.media_library() else {
         return Ok(errors);
     };
     let ids = media_ids(fields, form);
@@ -751,7 +780,7 @@ pub(crate) async fn media_errors(
 
 /// Wraps a runtime resource from the registry as an [`Erased`] value, so the routes serve
 /// it as they serve a static one.
-pub(crate) struct RuntimeAdapter(pub(crate) Arc<RegisteredResource>);
+pub(crate) struct RuntimeAdapter(pub(crate) Arc<RegisteredResource>, pub(crate) Registries);
 
 impl RuntimeAdapter {
     /// Validates `form` with the resource's definitions, then checks its lookup fields. The
@@ -794,7 +823,7 @@ impl RuntimeAdapter {
             data.options_with(db, user, &field, &state).await
         })
         .await?;
-        let errors = media_errors(db, fields, form, errors).await?;
+        let errors = media_errors(db, &self.1, fields, form, errors).await?;
         Ok(if errors.is_empty() {
             validated
         } else {
@@ -834,6 +863,10 @@ impl RuntimeAdapter {
 
 #[rocket::async_trait]
 impl Erased for RuntimeAdapter {
+    fn registries(&self) -> &Registries {
+        &self.1
+    }
+
     fn slug(&self) -> &str {
         self.0.slug()
     }

@@ -71,7 +71,7 @@ pub fn load_env() {
 /// actions (`<slug>.viewAny`, `.view`, `.create`, `.update` and `.delete`, or the ones the
 /// resource names with `RuntimeResource::ability`) and its access ability, if any, so a role
 /// can be granted them at once. Call it
-/// with [`ignite_core::register_runtime`], in the same request, as a static resource gets its
+/// with [`Registries::register_runtime`], in the same request, as a static resource gets its
 /// rows when the app starts. Running it again changes nothing. If the app does not call it,
 /// the panel creates the rows on the next signed-in request.
 ///
@@ -79,9 +79,10 @@ pub fn load_env() {
 /// mistaken call cannot add permissions for a resource that does not exist.
 pub async fn register_runtime_permissions(
     db: &Database,
+    registries: &ignite_core::Registries,
     slug: &str,
 ) -> Result<(), authz::AuthzError> {
-    let Some(resource) = ignite_core::runtime_resource(slug) else {
+    let Some(resource) = registries.runtime_resource(slug) else {
         return Err(authz::AuthzError::NotFound(format!(
             "The runtime resource {slug}"
         )));

@@ -7,8 +7,7 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, IgniteResource, ListQuery, Page, Row, RuntimeData,
-    RuntimeFuture, RuntimeResource,
+    IgniteResource, ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource,
 };
 use ignite_panel::Ignite;
 use orbit_orm::{Database, OrbitModel};
@@ -212,6 +211,7 @@ fn a_stylesheet_url_is_escaped() {
 #[test]
 fn no_stylesheet_is_linked_by_default() {
     let _guard = reset();
+    let client = signed_in(None);
     let only_the_panels = |html: &str| {
         let head = head(html);
         assert_eq!(
@@ -220,7 +220,6 @@ fn no_stylesheet_is_linked_by_default() {
             "only the panel's own CSS: {head}"
         );
     };
-    let client = signed_in(None);
     only_the_panels(&page(&client, "/admin"));
     only_the_panels(&page(&client, "/admin/widgets"));
 
@@ -446,17 +445,20 @@ impl RuntimeData for NoRows {
 #[test]
 fn a_runtime_resource_takes_its_place_in_a_group() {
     let _guard = reset();
-    register_runtime(
-        RuntimeResource::new("nav-notes", "Notes", "Note", NoRows)
-            .navigation_group("Content")
-            .navigation_sort(0)
-            .navigation_label("Sticky notes")
-            .navigation_icon("comment"),
-    )
-    .expect("register");
     let client = signed_in_with(with_groups);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("nav-notes", "Notes", "Note", NoRows)
+                .navigation_group("Content")
+                .navigation_sort(0)
+                .navigation_label("Sticky notes")
+                .navigation_icon("comment"),
+        )
+        .expect("register");
     let html = page(&client, "/admin");
-    unregister_runtime("nav-notes").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("nav-notes")
+        .expect("unregister");
     let nav = navigation(&html);
     let content = at(nav, &heading("Content"));
     let notes = at(nav, &link_with_icon("ti ti-message", "Sticky notes"));
@@ -484,13 +486,16 @@ fn the_ignite_theme_maps_each_icon_name_to_a_tabler_icon() {
 #[test]
 fn an_icon_name_the_theme_does_not_know_shows_its_resource_icon() {
     let _guard = reset();
-    register_runtime(
-        RuntimeResource::new("nav-books", "Books", "Book", NoRows).navigation_icon("book"),
-    )
-    .expect("register");
     let client = signed_in_with(with_groups);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("nav-books", "Books", "Book", NoRows).navigation_icon("book"),
+        )
+        .expect("register");
     let html = page(&client, "/admin");
-    unregister_runtime("nav-books").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("nav-books")
+        .expect("unregister");
     assert!(
         navigation(&html).contains(&link_with_icon("ti ti-table", "Books")),
         "{html}"

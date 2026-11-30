@@ -408,6 +408,16 @@ pub fn client_on(mount: Option<&str>, rocket: rocket::Rocket<rocket::Build>) -> 
     Client::tracked(rocket.attach(builder(mount).fairing())).expect("valid rocket")
 }
 
+/// The registries of the app that `client` serves. Runtime resources, policies, the editor script
+/// and the media library are registered on this handle, and only this app sees them.
+pub fn registries_of(client: &Client) -> ignite_core::Registries {
+    client
+        .rocket()
+        .state::<ignite_core::Registries>()
+        .expect("the panel manages its registries")
+        .clone()
+}
+
 /// A client for the panel with the `Widgets` resource, built further by `configure`, such as
 /// with a brand or navigation groups. Not signed in.
 pub fn client_with(configure: impl FnOnce(Ignite) -> Ignite) -> Client {
@@ -496,7 +506,7 @@ pub fn signed_in_as(mount: Option<&str>, email: &str, password: &str) -> Client 
 }
 
 /// Signs `client` in at the panel mounted at `base`, as the user with `email` and `password`.
-fn sign_in(client: &Client, base: &str, email: &str, password: &str) {
+pub fn sign_in(client: &Client, base: &str, email: &str, password: &str) {
     client.get(format!("{base}/login")).dispatch();
     let body = with_token(client, &format!("email={email}&password={password}"));
     let status = client

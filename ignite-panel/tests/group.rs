@@ -8,9 +8,7 @@ mod common;
 
 use common::memory::Memory;
 use common::*;
-use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, FieldDef, FieldKindDef, RuntimeResource,
-};
+use ignite_core::{ColumnDef, FieldDef, FieldKindDef, RuntimeResource};
 use rocket::http::{ContentType, Status};
 use rocket::local::blocking::Client;
 use serde_json::{json, Value};
@@ -27,49 +25,49 @@ fn field(name: &str, label: &str, kind: FieldKindDef, required: bool) -> FieldDe
 }
 
 /// Pages with a title, an SEO group, and a repeater of questions whose answer is a group.
-fn setup(rows: Vec<Value>) -> Memory {
+fn setup(client: &Client, rows: Vec<Value>) -> Memory {
     let data = Memory::with(rows);
-    let _ = unregister_runtime(SLUG);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Pages", "Page", data.clone())
-            .field(field("title", "Title", FieldKindDef::Text, true))
-            .field(field(
-                "seo",
-                "SEO",
-                FieldKindDef::Group(vec![
-                    field("meta_title", "Meta title", FieldKindDef::Text, true),
-                    field("description", "Description", FieldKindDef::Textarea, false),
-                    field("indexed", "Indexed", FieldKindDef::Checkbox, false),
-                ]),
-                false,
-            ))
-            .field(field(
-                "faqs",
-                "Questions",
-                FieldKindDef::Repeater(vec![
-                    field("question", "Question", FieldKindDef::Text, true),
-                    field(
-                        "answer",
-                        "Answer",
-                        FieldKindDef::Group(vec![field(
-                            "body",
-                            "Body",
-                            FieldKindDef::Textarea,
-                            true,
-                        )]),
-                        false,
-                    ),
-                ]),
-                false,
-            ))
-            .column(ColumnDef {
-                key: "title".into(),
-                label: "Title".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Pages", "Page", data.clone())
+                .field(field("title", "Title", FieldKindDef::Text, true))
+                .field(field(
+                    "seo",
+                    "SEO",
+                    FieldKindDef::Group(vec![
+                        field("meta_title", "Meta title", FieldKindDef::Text, true),
+                        field("description", "Description", FieldKindDef::Textarea, false),
+                        field("indexed", "Indexed", FieldKindDef::Checkbox, false),
+                    ]),
+                    false,
+                ))
+                .field(field(
+                    "faqs",
+                    "Questions",
+                    FieldKindDef::Repeater(vec![
+                        field("question", "Question", FieldKindDef::Text, true),
+                        field(
+                            "answer",
+                            "Answer",
+                            FieldKindDef::Group(vec![field(
+                                "body",
+                                "Body",
+                                FieldKindDef::Textarea,
+                                true,
+                            )]),
+                            false,
+                        ),
+                    ]),
+                    false,
+                ))
+                .column(ColumnDef {
+                    key: "title".into(),
+                    label: "Title".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     data
 }
 
@@ -90,14 +88,16 @@ fn stored(data: &Memory, key: &str) -> Value {
 #[test]
 fn a_group_renders_as_a_labelled_block_of_its_sub_fields() {
     let _guard = reset();
-    setup(Vec::new());
     let client = signed_in(None);
+    setup(&client, Vec::new());
     let html = client
         .get(format!("/admin/{SLUG}/new"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(r#"data-ignite-field="seo" data-ignite-structure="group""#),
         "{html}"
@@ -115,15 +115,17 @@ fn a_group_renders_as_a_labelled_block_of_its_sub_fields() {
 #[test]
 fn a_group_is_saved_as_one_json_object() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
         &format!("/admin/{SLUG}"),
         "title=About&seo%5B_ignite_group%5D=1&seo%5Bmeta_title%5D=About+us&seo%5Bdescription%5D=&seo%5Bindexed%5D=on",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther, "{html}");
     assert_eq!(
         stored(&data, "seo"),
@@ -134,12 +136,15 @@ fn a_group_is_saved_as_one_json_object() {
 #[test]
 fn a_group_sub_field_error_shows_under_its_input_and_the_edit_form_shows_the_values() {
     let _guard = reset();
-    let data = setup(vec![json!({
-        "id": 1,
-        "title": "About",
-        "seo": r#"{"meta_title":"About us","indexed":true}"#,
-    })]);
     let client = signed_in(None);
+    let data = setup(
+        &client,
+        vec![json!({
+            "id": 1,
+            "title": "About",
+            "seo": r#"{"meta_title":"About us","indexed":true}"#,
+        })],
+    );
     let html = client
         .get(format!("/admin/{SLUG}/1/edit"))
         .dispatch()
@@ -156,7 +161,9 @@ fn a_group_sub_field_error_shows_under_its_input_and_the_edit_form_shows_the_val
         &format!("/admin/{SLUG}/1"),
         "title=About&seo%5B_ignite_group%5D=1&seo%5Bmeta_title%5D=",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::UnprocessableEntity);
     let input = html.find(r#"id="seo[meta_title]""#).expect(&html);
     let error = html.find(">Meta title is required.</p>").unwrap();
@@ -174,8 +181,8 @@ fn a_group_sub_field_error_shows_under_its_input_and_the_edit_form_shows_the_val
 #[test]
 fn a_group_inside_a_repeater_row_is_saved_in_the_row() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
@@ -204,7 +211,9 @@ fn a_group_inside_a_repeater_row_is_saved_in_the_row() {
         &format!("/admin/{SLUG}"),
         "title=FAQ&faqs=&faqs%5B0%5D%5Bquestion%5D=Why%3F&faqs%5B0%5D%5Banswer%5D%5B_ignite_group%5D=1&faqs%5B0%5D%5Banswer%5D%5Bbody%5D=Because.",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     assert_eq!(
         stored(&data, "faqs"),

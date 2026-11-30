@@ -13,11 +13,8 @@
 mod common;
 
 use common::memory::Memory;
-use common::{database_url, ensure_secret, with_token, LOCK};
-use ignite_core::{
-    register_runtime, unregister_runtime, BulkAction, ColumnDef, FieldDef, FieldKindDef,
-    RuntimeResource,
-};
+use common::{database_url, ensure_secret, registries_of, with_token, LOCK};
+use ignite_core::{BulkAction, ColumnDef, FieldDef, FieldKindDef, RuntimeResource};
 use ignite_panel::authz::{self, SUPER_ADMIN};
 use ignite_panel::{migrate, rollback, users, Ignite, RecordingMailer, Role};
 use orbit_orm::{raw, Database, Driver, Value};
@@ -85,38 +82,40 @@ fn the_panel_works_on(url: &str, driver: Option<Driver>) {
     // A resource of users whose bulk action changes the role of the ticked ones, through the
     // database the panel runs on, as Mission Control's "Change role to Editor".
     let rows = Memory::default();
-    let _ = unregister_runtime("bulk-users");
-    register_runtime(
-        RuntimeResource::new("bulk-users", "Bulk users", "Bulk user", rows.clone())
-            .field(FieldDef {
-                name: "email".into(),
-                label: "Email".into(),
-                kind: FieldKindDef::Email,
-                required: true,
-            })
-            .column(ColumnDef {
-                key: "email".into(),
-                label: "Email".into(),
-                sortable: false,
-                searchable: false,
-            })
-            .bulk_action(
-                BulkAction::make("make_editor")
-                    .label("Change role to Editor")
-                    .action(|db, _, _, record| {
-                        let email = record["email"].as_str().unwrap_or_default().to_string();
-                        Box::pin(async move {
-                            match authz::assign_role(db, &email, "editor").await {
-                                Ok(_) => Ok(Ok(())),
-                                Err(authz::AuthzError::Database(error)) => Err(error),
-                                Err(other) => Ok(Err(other.to_string())),
-                            }
+    let mailer = RecordingMailer::new();
+    let client = panel(url, mailer.clone());
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("bulk-users", "Bulk users", "Bulk user", rows.clone())
+                .field(FieldDef {
+                    name: "email".into(),
+                    label: "Email".into(),
+                    kind: FieldKindDef::Email,
+                    required: true,
+                })
+                .column(ColumnDef {
+                    key: "email".into(),
+                    label: "Email".into(),
+                    sortable: false,
+                    searchable: false,
+                })
+                .bulk_action(
+                    BulkAction::make("make_editor")
+                        .label("Change role to Editor")
+                        .action(|db, _, _, record| {
+                            let email = record["email"].as_str().unwrap_or_default().to_string();
+                            Box::pin(async move {
+                                match authz::assign_role(db, &email, "editor").await {
+                                    Ok(_) => Ok(Ok(())),
+                                    Err(authz::AuthzError::Database(error)) => Err(error),
+                                    Err(other) => Ok(Err(other.to_string())),
+                                }
+                            })
                         })
-                    })
-                    .success_notification_title("Changed roles for :count users."),
-            ),
-    )
-    .expect("register the bulk resource");
+                        .success_notification_title("Changed roles for :count users."),
+                ),
+        )
+        .expect("register the bulk resource");
 
     // A user, created as `ignite user create` creates one, made a super-admin twice.
     let user = rt
@@ -142,8 +141,6 @@ fn the_panel_works_on(url: &str, driver: Option<Driver>) {
     // The panel mounts, twice, as two starts of the app: each registers the permissions and
     // seeds the declared role, and the second adds no row.
     drop(panel(url, RecordingMailer::new()));
-    let mailer = RecordingMailer::new();
-    let client = panel(url, mailer.clone());
     assert_eq!(
         count(
             &rt,
@@ -267,7 +264,9 @@ fn the_panel_works_on(url: &str, driver: Option<Driver>) {
         );
     }
     assert!(get(&client, "/admin/bulk-users").contains("Changed roles for 2 users."));
-    unregister_runtime("bulk-users").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("bulk-users")
+        .expect("unregister");
 
     // A profile picture saved twice is one row (a `REPLACE`, or an upsert on PostgreSQL).
     for _ in 0..2 {

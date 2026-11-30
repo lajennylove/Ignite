@@ -8,10 +8,9 @@
 use std::collections::HashMap;
 
 use ignite_core::{
-    register_runtime, reserve_slugs, runtime_resource, runtime_resources, unregister_runtime,
     ActionAbility, BulkAction, Column, ColumnDef, Database, Field, FieldDef, FieldKind,
-    FieldKindDef, FormInput, ListQuery, Page, Row, RuntimeData, RuntimeError, RuntimeFuture,
-    RuntimeResource,
+    FieldKindDef, FormInput, ListQuery, Page, Registries, Row, RuntimeData, RuntimeError,
+    RuntimeFuture, RuntimeResource,
 };
 use serde_json::{json, Value};
 
@@ -123,64 +122,95 @@ fn a_static_column_converts_to_an_owned_definition() {
 
 #[test]
 fn a_registered_resource_is_listed_until_it_is_unregistered() {
-    register_runtime(resource("rt-listed")).expect("register");
+    let registries = Registries::new();
+    registries
+        .register_runtime(resource("rt-listed"))
+        .expect("register");
 
-    let found = runtime_resource("rt-listed").expect("registered");
+    let found = registries
+        .runtime_resource("rt-listed")
+        .expect("registered");
     assert_eq!(found.slug(), "rt-listed");
     assert_eq!(found.title(), "Books");
     assert_eq!(found.singular(), "Book");
     assert_eq!(found.fields()[0].name, "title");
     assert_eq!(found.fields()[0].kind, FieldKindDef::Text);
     assert_eq!(found.columns()[0].key, "title");
-    assert!(runtime_resources().iter().any(|r| r.slug() == "rt-listed"));
+    assert!(registries
+        .runtime_resources()
+        .iter()
+        .any(|r| r.slug() == "rt-listed"));
 
-    unregister_runtime("rt-listed").expect("unregister");
-    assert!(runtime_resource("rt-listed").is_none());
-    assert!(!runtime_resources().iter().any(|r| r.slug() == "rt-listed"));
+    registries
+        .unregister_runtime("rt-listed")
+        .expect("unregister");
+    assert!(registries.runtime_resource("rt-listed").is_none());
+    assert!(!registries
+        .runtime_resources()
+        .iter()
+        .any(|r| r.slug() == "rt-listed"));
 }
 
 #[test]
 fn unregistering_an_unknown_slug_is_an_error() {
-    let error = unregister_runtime("rt-never").unwrap_err();
+    let registries = Registries::new();
+    let error = registries.unregister_runtime("rt-never").unwrap_err();
     assert_eq!(error, RuntimeError::NotRegistered("rt-never".to_string()));
 }
 
 #[test]
 fn a_second_resource_with_the_same_slug_is_refused() {
-    register_runtime(resource("rt-twice")).expect("register");
+    let registries = Registries::new();
+    registries
+        .register_runtime(resource("rt-twice"))
+        .expect("register");
 
-    let error = register_runtime(resource("rt-twice")).unwrap_err();
+    let error = registries
+        .register_runtime(resource("rt-twice"))
+        .unwrap_err();
     assert_eq!(error, RuntimeError::SlugTaken("rt-twice".to_string()));
     assert_eq!(
         error.to_string(),
         "the slug `rt-twice` is already used by another Ignite resource"
     );
-    unregister_runtime("rt-twice").expect("unregister");
+    registries
+        .unregister_runtime("rt-twice")
+        .expect("unregister");
 }
 
 #[test]
 fn a_reserved_slug_is_refused_and_a_registered_slug_cannot_be_reserved() {
-    reserve_slugs(&["rt-static"]).expect("reserve");
+    let registries = Registries::new();
+    registries.reserve_slugs(&["rt-static"]).expect("reserve");
     assert_eq!(
-        register_runtime(resource("rt-static")).unwrap_err(),
+        registries
+            .register_runtime(resource("rt-static"))
+            .unwrap_err(),
         RuntimeError::SlugTaken("rt-static".to_string())
     );
 
-    register_runtime(resource("rt-first")).expect("register");
+    registries
+        .register_runtime(resource("rt-first"))
+        .expect("register");
     assert_eq!(
-        reserve_slugs(&["rt-first"]).unwrap_err(),
+        registries.reserve_slugs(&["rt-first"]).unwrap_err(),
         RuntimeError::SlugTaken("rt-first".to_string())
     );
-    unregister_runtime("rt-first").expect("unregister");
+    registries
+        .unregister_runtime("rt-first")
+        .expect("unregister");
     // Reserving the same slug twice is fine: a panel may be built more than once.
-    reserve_slugs(&["rt-static"]).expect("reserve again");
+    registries
+        .reserve_slugs(&["rt-static"])
+        .expect("reserve again");
 }
 
 #[test]
 fn a_slug_that_is_not_one_url_segment_is_refused() {
+    let registries = Registries::new();
     for slug in ["", "two/parts", "with space", "new?x", "Caps"] {
         assert_eq!(
-            register_runtime(resource(slug)).unwrap_err(),
+            registries.register_runtime(resource(slug)).unwrap_err(),
             RuntimeError::InvalidSlug(slug.to_string()),
             "{slug:?}"
         );
@@ -189,9 +219,10 @@ fn a_slug_that_is_not_one_url_segment_is_refused() {
 
 #[test]
 fn two_fields_with_the_same_name_are_refused() {
+    let registries = Registries::new();
     let twice = resource("rt-dup-field").field(text("title", "Again", false));
     assert_eq!(
-        register_runtime(twice).unwrap_err(),
+        registries.register_runtime(twice).unwrap_err(),
         RuntimeError::DuplicateField {
             slug: "rt-dup-field".to_string(),
             field: "title".to_string(),
@@ -201,8 +232,11 @@ fn two_fields_with_the_same_name_are_refused() {
 
 /// A resource with one field of each kind that validation reads, registered at `slug`.
 fn every_kind(slug: &str) -> std::sync::Arc<ignite_core::RegisteredResource> {
-    register_runtime(every_kind_definition(slug)).expect("register");
-    runtime_resource(slug).expect("registered")
+    let registries = Registries::new();
+    registries
+        .register_runtime(every_kind_definition(slug))
+        .expect("register");
+    registries.runtime_resource(slug).expect("registered")
 }
 
 fn every_kind_definition(slug: &str) -> RuntimeResource {
@@ -339,6 +373,7 @@ fn a_blank_password_on_an_edit_keeps_the_stored_one() {
 
 #[test]
 fn a_field_name_that_is_not_a_lowercase_identifier_is_refused() {
+    let registries = Registries::new();
     for name in [
         "Title",
         "two words",
@@ -350,7 +385,7 @@ fn a_field_name_that_is_not_a_lowercase_identifier_is_refused() {
     ] {
         let resource = resource("rt-bad-name").field(text(name, "Label", false));
         assert_eq!(
-            register_runtime(resource).unwrap_err(),
+            registries.register_runtime(resource).unwrap_err(),
             RuntimeError::InvalidFieldName {
                 slug: "rt-bad-name".to_string(),
                 field: name.to_string(),
@@ -358,7 +393,8 @@ fn a_field_name_that_is_not_a_lowercase_identifier_is_refused() {
             "{name:?}"
         );
     }
-    let error = register_runtime(resource("rt-bad-name").field(text("Bad", "Bad", false)))
+    let error = registries
+        .register_runtime(resource("rt-bad-name").field(text("Bad", "Bad", false)))
         .unwrap_err()
         .to_string();
     assert_eq!(
@@ -370,15 +406,20 @@ fn a_field_name_that_is_not_a_lowercase_identifier_is_refused() {
 
 #[test]
 fn a_field_name_may_be_64_bytes_but_not_65() {
+    let registries = Registries::new();
     let long = format!("a{}", "b".repeat(63));
     assert_eq!(long.len(), 64);
-    register_runtime(resource("rt-long-name").field(text(&long, "Long", false)))
+    registries
+        .register_runtime(resource("rt-long-name").field(text(&long, "Long", false)))
         .expect("64 bytes is accepted");
-    unregister_runtime("rt-long-name").expect("unregister");
+    registries
+        .unregister_runtime("rt-long-name")
+        .expect("unregister");
 
     let too_long = format!("{long}c");
     assert_eq!(
-        register_runtime(resource("rt-too-long").field(text(&too_long, "Long", false)))
+        registries
+            .register_runtime(resource("rt-too-long").field(text(&too_long, "Long", false)))
             .unwrap_err(),
         RuntimeError::InvalidFieldName {
             slug: "rt-too-long".to_string(),
@@ -389,20 +430,22 @@ fn a_field_name_may_be_64_bytes_but_not_65() {
 
 #[test]
 fn a_registered_resource_keeps_its_bulk_actions_in_order() {
+    let registries = Registries::new();
     let slug = "rt-bulk";
     assert!(resource(slug).bulk_actions.is_empty(), "none by default");
-    register_runtime(
-        resource(slug)
-            .bulk_action(BulkAction::make("trash").label("Move to Trash"))
-            .bulk_action(
-                BulkAction::make("delete")
-                    .authorize(ActionAbility::Delete)
-                    .success_notification_title("Deleted :count posts."),
-            ),
-    )
-    .expect("register");
-    let registered = runtime_resource(slug).expect("registered");
-    unregister_runtime(slug).expect("unregister");
+    registries
+        .register_runtime(
+            resource(slug)
+                .bulk_action(BulkAction::make("trash").label("Move to Trash"))
+                .bulk_action(
+                    BulkAction::make("delete")
+                        .authorize(ActionAbility::Delete)
+                        .success_notification_title("Deleted :count posts."),
+                ),
+        )
+        .expect("register");
+    let registered = registries.runtime_resource(slug).expect("registered");
+    registries.unregister_runtime(slug).expect("unregister");
     let actions = registered.bulk_actions();
     assert_eq!(actions.len(), 2);
     assert_eq!(actions[0].get_label(), "Move to Trash");

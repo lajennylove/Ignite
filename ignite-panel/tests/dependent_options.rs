@@ -10,8 +10,8 @@ mod common;
 use common::memory::Memory;
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ActingUser, ColumnDef, Database, FieldDef, FieldKindDef,
-    ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource,
+    ActingUser, ColumnDef, Database, FieldDef, FieldKindDef, ListQuery, Page, Row, RuntimeData,
+    RuntimeFuture, RuntimeResource,
 };
 use rocket::http::{ContentType, Status};
 use rocket::local::blocking::Client;
@@ -75,9 +75,8 @@ fn field(name: &str, label: &str, kind: FieldKindDef) -> FieldDef {
     }
 }
 
-fn setup() -> Memory {
+fn setup(client: &Client) -> Memory {
     let data = Places::default();
-    let _ = unregister_runtime(SLUG);
     let country = FieldKindDef::Select(vec![
         ("fr".into(), "France".into()),
         ("jp".into(), "Japan".into()),
@@ -86,29 +85,30 @@ fn setup() -> Memory {
         ("post_type".into(), "Post type".into()),
         ("page_template".into(), "Page template".into()),
     ]);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Places", "Place", data.clone())
-            .field(field("name", "Name", FieldKindDef::Text))
-            .field(field("country", "Country", country))
-            .field(field("city", "City", FieldKindDef::Lookup))
-            .field(field(
-                "rules",
-                "Rules",
-                FieldKindDef::Repeater(vec![
-                    field("param", "Parameter", param),
-                    field("value", "Value", FieldKindDef::Lookup),
-                ]),
-            ))
-            .live("country")
-            .live("rules.param")
-            .column(ColumnDef {
-                key: "name".into(),
-                label: "Name".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Places", "Place", data.clone())
+                .field(field("name", "Name", FieldKindDef::Text))
+                .field(field("country", "Country", country))
+                .field(field("city", "City", FieldKindDef::Lookup))
+                .field(field(
+                    "rules",
+                    "Rules",
+                    FieldKindDef::Repeater(vec![
+                        field("param", "Parameter", param),
+                        field("value", "Value", FieldKindDef::Lookup),
+                    ]),
+                ))
+                .live("country")
+                .live("rules.param")
+                .column(ColumnDef {
+                    key: "name".into(),
+                    label: "Name".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     data.0
 }
 
@@ -125,8 +125,8 @@ fn post(client: &Client, path: &str, body: &str) -> (Status, String) {
 #[test]
 fn the_choices_follow_the_live_field_they_depend_on() {
     let _guard = reset();
-    setup();
     let client = signed_in(None);
+    setup(&client);
     let html = client
         .get(format!("/admin/{SLUG}/new"))
         .dispatch()
@@ -160,7 +160,9 @@ fn the_choices_follow_the_live_field_they_depend_on() {
         &format!("/admin/{SLUG}/new/live"),
         "name=Home&country=jp&city=paris&rules=&_ignite_shown=name%2Ccountry%2Ccity%2Crules",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(r#"<option value="tokyo" >Tokyo</option>"#),
         "{html}"
@@ -171,8 +173,8 @@ fn the_choices_follow_the_live_field_they_depend_on() {
 #[test]
 fn a_save_checks_the_value_against_the_choices_for_the_values_sent() {
     let _guard = reset();
-    let data = setup();
     let client = signed_in(None);
+    let data = setup(&client);
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
@@ -190,7 +192,9 @@ fn a_save_checks_the_value_against_the_choices_for_the_values_sent() {
         &format!("/admin/{SLUG}"),
         "name=Home&country=fr&city=paris&rules=",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     assert_eq!(data.rows()[0]["city"], json!("paris"));
 }
@@ -198,8 +202,8 @@ fn a_save_checks_the_value_against_the_choices_for_the_values_sent() {
 #[test]
 fn each_repeater_row_has_the_choices_of_its_own_values() {
     let _guard = reset();
-    let data = setup();
     let client = signed_in(None);
+    let data = setup(&client);
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let rows = "rules=&rules%5B0%5D%5Bparam%5D=post_type&rules%5B0%5D%5Bvalue%5D=book\
                 &rules%5B1%5D%5Bparam%5D=page_template&rules%5B1%5D%5Bvalue%5D=book";
@@ -240,7 +244,9 @@ fn each_repeater_row_has_the_choices_of_its_own_values() {
         &format!("/admin/{SLUG}"),
         &format!("name=Home&{rows}"),
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     let stored: Value = serde_json::from_str(data.rows()[0]["rules"].as_str().unwrap()).unwrap();
     assert_eq!(

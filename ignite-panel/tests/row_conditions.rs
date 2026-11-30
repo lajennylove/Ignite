@@ -8,9 +8,7 @@ mod common;
 
 use common::memory::Memory;
 use common::*;
-use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, FieldDef, FieldKindDef, RuntimeResource,
-};
+use ignite_core::{ColumnDef, FieldDef, FieldKindDef, RuntimeResource};
 use rocket::http::{ContentType, Status};
 use rocket::local::blocking::Client;
 use serde_json::{json, Value};
@@ -29,39 +27,39 @@ fn field(name: &str, label: &str, kind: FieldKindDef, required: bool) -> FieldDe
 /// Field groups with a repeater of fields: a label, a type, and the choices of a select type,
 /// which are required where they show. A `note` shows only when the group's own `advanced` box
 /// is ticked, read from the row with `../../`.
-fn setup(rows: Vec<Value>) -> Memory {
+fn setup(client: &Client, rows: Vec<Value>) -> Memory {
     let data = Memory::with(rows);
-    let _ = unregister_runtime(SLUG);
     let kind = FieldKindDef::Select(vec![
         ("text".into(), "Text".into()),
         ("select".into(), "Select".into()),
     ]);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Field groups", "Field group", data.clone())
-            .field(field("title", "Title", FieldKindDef::Text, true))
-            .field(field("advanced", "Advanced", FieldKindDef::Checkbox, false))
-            .field(field(
-                "fields",
-                "Fields",
-                FieldKindDef::Repeater(vec![
-                    field("label", "Label", FieldKindDef::Text, true),
-                    field("type", "Type", kind, true),
-                    field("choices", "Choices", FieldKindDef::Textarea, true),
-                    field("note", "Note", FieldKindDef::Text, false),
-                ]),
-                false,
-            ))
-            .live("fields.type")
-            .visible("fields.choices", |row| row.get("type") == Some("select"))
-            .visible("fields.note", |row| row.checked("../../advanced"))
-            .column(ColumnDef {
-                key: "title".into(),
-                label: "Title".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Field groups", "Field group", data.clone())
+                .field(field("title", "Title", FieldKindDef::Text, true))
+                .field(field("advanced", "Advanced", FieldKindDef::Checkbox, false))
+                .field(field(
+                    "fields",
+                    "Fields",
+                    FieldKindDef::Repeater(vec![
+                        field("label", "Label", FieldKindDef::Text, true),
+                        field("type", "Type", kind, true),
+                        field("choices", "Choices", FieldKindDef::Textarea, true),
+                        field("note", "Note", FieldKindDef::Text, false),
+                    ]),
+                    false,
+                ))
+                .live("fields.type")
+                .visible("fields.choices", |row| row.get("type") == Some("select"))
+                .visible("fields.note", |row| row.checked("../../advanced"))
+                .column(ColumnDef {
+                    key: "title".into(),
+                    label: "Title".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     data
 }
 
@@ -91,14 +89,16 @@ fn fields(data: &Memory, id: i64) -> Value {
 #[test]
 fn two_rows_with_different_values_show_different_sub_fields() {
     let _guard = reset();
-    setup(vec![stored()]);
     let client = signed_in(None);
+    setup(&client, vec![stored()]);
     let html = client
         .get(format!("/admin/{SLUG}/1/edit"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(r#"data-ignite-field="fields[0][choices]""#),
         "the select row shows its choices: {html}"
@@ -121,8 +121,8 @@ fn two_rows_with_different_values_show_different_sub_fields() {
 #[test]
 fn a_sub_field_shows_when_its_sibling_has_the_value() {
     let _guard = reset();
-    setup(Vec::new());
     let client = signed_in(None);
+    setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let live = |kind: &str| {
         post(
@@ -136,7 +136,9 @@ fn a_sub_field_shows_when_its_sibling_has_the_value() {
     };
     let (status, select) = live("select");
     let (_, text) = live("text");
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::Ok);
     assert!(
         select.contains(r#"data-ignite-field="fields[0][choices]""#),
@@ -155,8 +157,8 @@ fn a_sub_field_shows_when_its_sibling_has_the_value() {
 #[test]
 fn a_hidden_sub_field_is_not_checked_or_saved() {
     let _guard = reset();
-    let data = setup(vec![stored()]);
     let client = signed_in(None);
+    let data = setup(&client, vec![stored()]);
     client.get(format!("/admin/{SLUG}/1/edit")).dispatch();
     // The text row sends choices anyway, and the note is sent for both rows although the
     // form's box is not ticked: neither is saved. The text row's choices are not required.
@@ -169,7 +171,9 @@ fn a_hidden_sub_field_is_not_checked_or_saved() {
          &fields%5B1%5D%5B_ignite_row%5D=1&fields%5B1%5D%5Blabel%5D=Isbn\
          &fields%5B1%5D%5Btype%5D=text&fields%5B1%5D%5Bchoices%5D=forged",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther, "{html}");
     assert_eq!(
         fields(&data, 1),
@@ -183,8 +187,8 @@ fn a_hidden_sub_field_is_not_checked_or_saved() {
 #[test]
 fn a_shown_sub_field_is_still_checked() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
@@ -195,7 +199,9 @@ fn a_shown_sub_field_is_still_checked() {
          &fields%5B1%5D%5B_ignite_row%5D=1&fields%5B1%5D%5Blabel%5D=Isbn\
          &fields%5B1%5D%5Btype%5D=text",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::UnprocessableEntity);
     assert!(data.rows().is_empty());
     assert!(

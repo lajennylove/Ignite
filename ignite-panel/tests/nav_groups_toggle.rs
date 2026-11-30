@@ -9,8 +9,7 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, IgniteResource, ListQuery, Page, Row, RuntimeData,
-    RuntimeFuture, RuntimeResource,
+    IgniteResource, ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource,
 };
 use ignite_panel::{Ignite, NavigationItem};
 use orbit_orm::{Database, OrbitModel};
@@ -257,23 +256,27 @@ impl RuntimeData for NoRows {
 #[test]
 fn a_runtime_resource_relabels_or_leaves_out_its_create_link() {
     let _guard = reset();
-    let _ = unregister_runtime("ng-books");
-    let _ = unregister_runtime("ng-genres");
-    register_runtime(
-        RuntimeResource::new("ng-books", "Books", "Book", NoRows)
-            .navigation_create_label("<Add> & book"),
-    )
-    .expect("register");
-    register_runtime(
-        RuntimeResource::new("ng-genres", "Genres", "Genre", NoRows)
-            .navigation_parent_item("Books")
-            .navigation_create_item(false),
-    )
-    .expect("register");
     let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("ng-books", "Books", "Book", NoRows)
+                .navigation_create_label("<Add> & book"),
+        )
+        .expect("register");
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("ng-genres", "Genres", "Genre", NoRows)
+                .navigation_parent_item("Books")
+                .navigation_create_item(false),
+        )
+        .expect("register");
     let nav = sidebar(&page(&client, "/admin/ng-genres/new"));
-    unregister_runtime("ng-books").expect("unregister");
-    unregister_runtime("ng-genres").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("ng-books")
+        .expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("ng-genres")
+        .expect("unregister");
 
     let books = group(&nav, "/admin/ng-books");
     assert!(
@@ -287,22 +290,24 @@ fn a_runtime_resource_relabels_or_leaves_out_its_create_link() {
 #[test]
 fn a_label_only_parent_opens_and_closes_its_children() {
     let _guard = reset();
-    let _ = unregister_runtime("ng-general");
-    register_runtime(
-        RuntimeResource::new("ng-general", "General", "General", NoRows)
-            .navigation_group("Settings")
-            .navigation_parent_item("Settings")
-            .navigation_create_item(false),
-    )
-    .expect("register");
     let client = signed_in_with(|ignite| {
         with_groups(ignite).navigation_items([NavigationItem::make("Settings")
             .group("Settings")
             .icon("settings")])
     });
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("ng-general", "General", "General", NoRows)
+                .navigation_group("Settings")
+                .navigation_parent_item("Settings")
+                .navigation_create_item(false),
+        )
+        .expect("register");
     let closed = sidebar(&page(&client, "/admin"));
     let open = sidebar(&page(&client, "/admin/ng-general/new"));
-    unregister_runtime("ng-general").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("ng-general")
+        .expect("unregister");
 
     let settings = group(&closed, "/admin/ng-general");
     assert!(

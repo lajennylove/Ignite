@@ -7,9 +7,8 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, BadgeColor, ColumnBadges, ColumnDef, Database, FieldDef,
-    FieldKindDef, IgniteResource, ListQuery, Page, Row, RuntimeData, RuntimeFuture,
-    RuntimeResource, Tab,
+    BadgeColor, ColumnBadges, ColumnDef, Database, FieldDef, FieldKindDef, IgniteResource,
+    ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource, Tab,
 };
 use ignite_panel::Ignite;
 use orbit_orm::OrbitModel;
@@ -170,32 +169,32 @@ impl RuntimeData for Notes {
 #[test]
 fn a_runtime_resource_shows_badges_by_tab_and_inside_cells() {
     let _guard = reset();
-    let _ = unregister_runtime("title_notes");
+    let client = signed_in(None);
     let column = |key: &str, label: &str| ColumnDef {
         key: key.into(),
         label: label.into(),
         sortable: false,
         searchable: false,
     };
-    register_runtime(
-        RuntimeResource::new("title_notes", "Notes", "Note", Notes)
-            .field(FieldDef {
-                name: "title".into(),
-                label: "Title".into(),
-                kind: FieldKindDef::Text,
-                required: true,
-            })
-            .column(column("title", "Title"))
-            .column(column("status", "Status"))
-            .tab(Tab::make("all"))
-            .tab(Tab::make("drafts").where_eq("status", "draft"))
-            .badge("status")
-            .badge_on_tabs("status", ["all"])
-            .badge_color("kind", |_| BadgeColor::Info)
-            .badge_inside("kind", "title"),
-    )
-    .expect("register");
-    let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("title_notes", "Notes", "Note", Notes)
+                .field(FieldDef {
+                    name: "title".into(),
+                    label: "Title".into(),
+                    kind: FieldKindDef::Text,
+                    required: true,
+                })
+                .column(column("title", "Title"))
+                .column(column("status", "Status"))
+                .tab(Tab::make("all"))
+                .tab(Tab::make("drafts").where_eq("status", "draft"))
+                .badge("status")
+                .badge_on_tabs("status", ["all"])
+                .badge_color("kind", |_| BadgeColor::Info)
+                .badge_inside("kind", "title"),
+        )
+        .expect("register");
 
     let page = body(&client, "/admin/title_notes");
     assert!(head(&page).contains("Status"), "{page}");
@@ -219,5 +218,7 @@ fn a_runtime_resource_shows_badges_by_tab_and_inside_cells() {
         "{page}"
     );
 
-    unregister_runtime("title_notes").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("title_notes")
+        .expect("unregister");
 }

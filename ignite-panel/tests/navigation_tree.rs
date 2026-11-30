@@ -7,8 +7,7 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, IgniteResource, ListQuery, Page, Row, RuntimeData,
-    RuntimeFuture, RuntimeResource,
+    IgniteResource, ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource,
 };
 use ignite_panel::{Ignite, NavigationGroup};
 use orbit_orm::{Database, OrbitModel};
@@ -212,23 +211,29 @@ fn the_active_child_opens_its_parent() {
 #[test]
 fn a_child_whose_parent_is_unknown_is_not_listed() {
     let _guard = reset();
-    register_runtime(
-        RuntimeResource::new("tree-ghosts", "Ghosts", "Ghost", NoRows)
-            .navigation_group("Content")
-            .navigation_parent_item("Nowhere"),
-    )
-    .expect("register");
-    register_runtime(
-        RuntimeResource::new("tree-media", "Media", "Medium", NoRows)
-            .navigation_group("Content")
-            .navigation_parent_item("Posts")
-            .navigation_sort(0),
-    )
-    .expect("register");
     let client = signed_in_with(with_tree);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("tree-ghosts", "Ghosts", "Ghost", NoRows)
+                .navigation_group("Content")
+                .navigation_parent_item("Nowhere"),
+        )
+        .expect("register");
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("tree-media", "Media", "Medium", NoRows)
+                .navigation_group("Content")
+                .navigation_parent_item("Posts")
+                .navigation_sort(0),
+        )
+        .expect("register");
     let html = page(&client, "/admin/tree_posts/new");
-    unregister_runtime("tree-ghosts").expect("unregister");
-    unregister_runtime("tree-media").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("tree-ghosts")
+        .expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("tree-media")
+        .expect("unregister");
     let nav = sidebar(&html);
     assert!(!nav.contains("Ghosts"), "{nav}");
     // A runtime resource is listed under its parent too, sorted among the children.
@@ -241,15 +246,18 @@ fn a_child_whose_parent_is_unknown_is_not_listed() {
 #[test]
 fn a_child_label_is_escaped() {
     let _guard = reset();
-    register_runtime(
-        RuntimeResource::new("tree-raw", "Raw", "Raw", NoRows)
-            .navigation_label("<b>Raw</b> & co")
-            .navigation_parent_item("Dashboard"),
-    )
-    .expect("register");
     let client = signed_in_with(with_tree);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("tree-raw", "Raw", "Raw", NoRows)
+                .navigation_label("<b>Raw</b> & co")
+                .navigation_parent_item("Dashboard"),
+        )
+        .expect("register");
     let html = page(&client, "/admin");
-    unregister_runtime("tree-raw").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("tree-raw")
+        .expect("unregister");
     let nav = sidebar(&html);
     // The dashboard can be a parent, as a page is in Filament.
     assert!(
@@ -333,14 +341,17 @@ fn collapsible_navigation_groups_makes_every_group_collapsible() {
 #[test]
 fn a_group_heading_is_escaped_in_its_attributes() {
     let _guard = reset();
-    register_runtime(
-        RuntimeResource::new("tree-quotes", "Quotes", "Quote", NoRows)
-            .navigation_group(r#"Say "hi" <now>"#),
-    )
-    .expect("register");
     let client = signed_in_with(|ignite| with_tree(ignite).collapsible_navigation_groups(true));
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("tree-quotes", "Quotes", "Quote", NoRows)
+                .navigation_group(r#"Say "hi" <now>"#),
+        )
+        .expect("register");
     let html = page(&client, "/admin");
-    unregister_runtime("tree-quotes").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("tree-quotes")
+        .expect("unregister");
     let nav = sidebar(&html);
     assert!(
         nav.contains(r#"data-ig-nav-group="Say &quot;hi&quot; &lt;now&gt;""#),

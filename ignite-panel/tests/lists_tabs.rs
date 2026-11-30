@@ -9,8 +9,8 @@ mod common;
 use common::snapshots::{assert_snapshot, page};
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, Database, FieldDef, FieldKindDef,
-    IgniteResource, ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource, Tab,
+    ColumnDef, Database, FieldDef, FieldKindDef, IgniteResource, ListQuery, Page, Row, RuntimeData,
+    RuntimeFuture, RuntimeResource, Tab,
 };
 use ignite_panel::Ignite;
 use orbit_orm::OrbitModel;
@@ -258,30 +258,31 @@ impl RuntimeData for Notes {
 #[test]
 fn a_runtime_resource_has_tabs_and_a_default_tab() {
     let _guard = reset();
-    register_runtime(
-        RuntimeResource::new("tab_notes", "Notes", "Note", Notes)
-            .field(FieldDef {
-                name: "title".into(),
-                label: "Title".into(),
-                kind: FieldKindDef::Text,
-                required: true,
-            })
-            .column(ColumnDef {
-                key: "title".into(),
-                label: "Title".into(),
-                sortable: false,
-                searchable: true,
-            })
-            .tab(Tab::make("all"))
-            .tab(
-                Tab::make("drafts")
-                    .label("My drafts")
-                    .where_eq("status", "draft"),
-            )
-            .default_active_tab("drafts"),
-    )
-    .expect("register");
     let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("tab_notes", "Notes", "Note", Notes)
+                .field(FieldDef {
+                    name: "title".into(),
+                    label: "Title".into(),
+                    kind: FieldKindDef::Text,
+                    required: true,
+                })
+                .column(ColumnDef {
+                    key: "title".into(),
+                    label: "Title".into(),
+                    sortable: false,
+                    searchable: true,
+                })
+                .tab(Tab::make("all"))
+                .tab(
+                    Tab::make("drafts")
+                        .label("My drafts")
+                        .where_eq("status", "draft"),
+                )
+                .default_active_tab("drafts"),
+        )
+        .expect("register");
 
     let page = body(&client, "/admin/tab_notes");
     assert!(page.contains(&tab_link("/admin/tab_notes?tab=all", "All", 3, false)));
@@ -312,5 +313,7 @@ fn a_runtime_resource_has_tabs_and_a_default_tab() {
         false
     )));
 
-    unregister_runtime("tab_notes").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("tab_notes")
+        .expect("unregister");
 }

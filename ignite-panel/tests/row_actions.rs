@@ -10,10 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use ignite_core::{
-    register_policy, register_runtime, unregister_policy, unregister_runtime, ActingUser,
-    ActionAbility, BadgeColor, ColumnDef, Database, FieldDef, FieldKindDef, IgniteResource,
-    ListFilter, ListQuery, Page, Policy, Row, RowAction, RuntimeData, RuntimeFuture,
-    RuntimeResource,
+    ActingUser, ActionAbility, BadgeColor, ColumnDef, Database, FieldDef, FieldKindDef,
+    IgniteResource, ListFilter, ListQuery, Page, Policy, Row, RowAction, RuntimeData,
+    RuntimeFuture, RuntimeResource,
 };
 use ignite_panel::authz;
 use orbit_orm::OrbitModel;
@@ -174,10 +173,11 @@ fn resource(posts: &Posts) -> RuntimeResource {
 }
 
 /// Registers the resource on fresh posts. Returns the posts, to read what the actions did.
-fn setup() -> Posts {
+fn setup(client: &Client) -> Posts {
     let posts = Posts::new();
-    let _ = unregister_runtime(SLUG);
-    register_runtime(resource(&posts)).expect("register");
+    registries_of(client)
+        .register_runtime(resource(&posts))
+        .expect("register");
     posts
 }
 
@@ -201,14 +201,16 @@ fn actions_of(html: &str, title: &str) -> String {
 #[test]
 fn each_row_shows_the_actions_visible_on_it() {
     let _guard = reset();
-    let _posts = setup();
     let client = signed_in(None);
+    let _posts = setup(&client);
     let html = client
         .get(format!("/admin/{SLUG}"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
 
     let hello = actions_of(&html, "Hello");
     assert!(
@@ -253,8 +255,8 @@ fn each_row_shows_the_actions_visible_on_it() {
 #[test]
 fn a_post_runs_the_action_and_shows_its_message() {
     let _guard = reset();
-    let posts = setup();
     let client = signed_in(None);
+    let posts = setup(&client);
     client.get(format!("/admin/{SLUG}")).dispatch();
     let back = format!("/admin/{SLUG}?tab=all&page=2");
     let (status, location) = post_action(
@@ -282,7 +284,9 @@ fn a_post_runs_the_action_and_shows_its_message() {
 
     posts.set_status(2, "trash");
     let (status, location) = post_action(&client, 2, "delete_permanently", "");
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     // Without `_back` the list shows again at its first page.
     assert_eq!(location.as_deref(), Some("/admin/ra-posts"));
@@ -292,8 +296,8 @@ fn a_post_runs_the_action_and_shows_its_message() {
 #[test]
 fn a_back_address_off_the_list_is_ignored() {
     let _guard = reset();
-    let posts = setup();
     let client = signed_in(None);
+    let posts = setup(&client);
     client.get(format!("/admin/{SLUG}")).dispatch();
     for back in [
         "https://evil.example/",
@@ -304,14 +308,16 @@ fn a_back_address_off_the_list_is_ignored() {
         let (_, location) = post_action(&client, 3, "restore", &format!("_back={back}"));
         assert_eq!(location.as_deref(), Some("/admin/ra-posts"), "{back}");
     }
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
 }
 
 #[test]
 fn an_action_may_refuse_with_a_message() {
     let _guard = reset();
-    let posts = setup();
     let client = signed_in(None);
+    let posts = setup(&client);
     client.get(format!("/admin/{SLUG}")).dispatch();
     let (status, _) = post_action(&client, 2, "trash", "");
     let html = client
@@ -319,7 +325,9 @@ fn an_action_may_refuse_with_a_message() {
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     assert_eq!(posts.status(2).as_deref(), Some("draft"), "nothing changed");
     assert!(html.contains("This post is locked."), "the refusal shows");
@@ -329,8 +337,8 @@ fn an_action_may_refuse_with_a_message() {
 #[test]
 fn a_post_without_the_token_or_off_its_rule_is_refused() {
     let _guard = reset();
-    let posts = setup();
     let client = signed_in(None);
+    let posts = setup(&client);
     client.get(format!("/admin/{SLUG}")).dispatch();
     let without_token = client
         .post(format!("/admin/{SLUG}/1/actions/trash"))
@@ -343,7 +351,9 @@ fn a_post_without_the_token_or_off_its_rule_is_refused() {
     let (unknown, _) = post_action(&client, 1, "publish", "");
     let (link, _) = post_action(&client, 1, "preview", "");
     let (missing, _) = post_action(&client, 99, "trash", "");
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(without_token.code, 419);
     assert_eq!(off_rule, Status::Forbidden);
     assert_eq!(unknown, Status::NotFound);
@@ -370,11 +380,12 @@ impl Policy for NoLocked {
 #[test]
 fn the_action_needs_the_resources_update_or_delete_authorization() {
     let _guard = reset();
-    let posts = setup();
-    register_policy(SLUG, NoLocked);
+    let client = client(None);
+    let posts = setup(&client);
+    registries_of(&client).register_policy(SLUG, NoLocked);
     let t = test_db();
     t.run(async {
-        ignite_panel::register_runtime_permissions(&t.db, SLUG)
+        ignite_panel::register_runtime_permissions(&t.db, &registries_of(&client), SLUG)
             .await
             .expect("permissions");
         authz::create_role(&t.db, "ra-editors").await.expect("role");
@@ -390,7 +401,7 @@ fn the_action_needs_the_resources_update_or_delete_authorization() {
             .await
             .expect("assign");
     });
-    let client = signed_in_as(None, "ed@example.test", PASSWORD);
+    sign_in(&client, "/admin", "ed@example.test", PASSWORD);
     let html = client
         .get(format!("/admin/{SLUG}"))
         .dispatch()
@@ -409,8 +420,10 @@ fn the_action_needs_the_resources_update_or_delete_authorization() {
         "a link needs no authorization: {locked}"
     );
     let (trash, _) = post_action(&client, 2, "trash", "");
-    unregister_policy(SLUG);
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client).unregister_policy(SLUG);
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(delete, Status::Forbidden);
     assert_eq!(trash, Status::Forbidden);
     assert_eq!(posts.status(3).as_deref(), Some("trash"));

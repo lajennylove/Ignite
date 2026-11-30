@@ -11,9 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use ignite_core::{
-    register_policy, register_runtime, unregister_policy, unregister_runtime, ActingUser,
-    ActionAbility, BulkAction, ColumnDef, Database, FieldDef, FieldKindDef, ListQuery, Page,
-    Policy, Row, RowAction, RuntimeData, RuntimeFuture, RuntimeResource,
+    ActingUser, ActionAbility, BulkAction, ColumnDef, Database, FieldDef, FieldKindDef, ListQuery,
+    Page, Policy, Row, RowAction, RuntimeData, RuntimeFuture, RuntimeResource,
 };
 use ignite_panel::authz;
 use rocket::http::{ContentType, Status};
@@ -167,11 +166,11 @@ fn resource(posts: &Posts) -> RuntimeResource {
         )
 }
 
-fn setup() -> Posts {
+fn setup(client: &Client) -> Posts {
     let posts = Posts::new();
-    let _ = unregister_runtime(SLUG);
-    let _ = unregister_runtime(PLAIN);
-    register_runtime(resource(&posts)).expect("register");
+    registries_of(client)
+        .register_runtime(resource(&posts))
+        .expect("register");
     posts
 }
 
@@ -204,11 +203,13 @@ fn apply_to(client: &Client, slug: &str, action: &str, ids: &[i64]) -> (Status, 
 #[test]
 fn the_checkbox_column_shows_only_when_bulk_actions_exist() {
     let _guard = reset();
-    let _posts = setup();
     let client = signed_in(None);
+    let _posts = setup(&client);
     let with = list(&client, SLUG);
     let without = list(&client, "widgets");
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
 
     assert!(with.contains("data-ig-select-all"), "the select-all box");
     assert_eq!(with.matches(r#"name="ids[]""#).count(), 4, "one per row");
@@ -227,10 +228,12 @@ fn the_checkbox_column_shows_only_when_bulk_actions_exist() {
 #[test]
 fn the_select_lists_the_declared_actions() {
     let _guard = reset();
-    let _posts = setup();
     let client = signed_in(None);
+    let _posts = setup(&client);
     let html = list(&client, SLUG);
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
 
     assert!(
         html.contains(r#"<option value="">Bulk actions</option>"#),
@@ -250,12 +253,14 @@ fn the_select_lists_the_declared_actions() {
 #[test]
 fn applying_an_action_runs_it_for_each_selected_id() {
     let _guard = reset();
-    let posts = setup();
     let client = signed_in(None);
+    let posts = setup(&client);
     list(&client, SLUG);
     let (status, location) = apply(&client, "publish", &[2, 3]);
     let html = list(&client, SLUG);
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
 
     assert_eq!(status, Status::SeeOther);
     assert_eq!(location.as_deref(), Some("/admin/ba-posts"));
@@ -269,13 +274,15 @@ fn applying_an_action_runs_it_for_each_selected_id() {
 #[test]
 fn a_refused_record_does_not_stop_the_others() {
     let _guard = reset();
-    let posts = setup();
     let client = signed_in(None);
+    let posts = setup(&client);
     list(&client, SLUG);
     // 1 and 2 are trashed, 3 refuses, 4 is hidden for the action: 2 of 4.
     let (status, _) = apply(&client, "trash", &[1, 3, 2, 4]);
     let html = list(&client, SLUG);
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
 
     assert_eq!(status, Status::SeeOther);
     assert_eq!(posts.status(1).as_deref(), Some("trash"));
@@ -300,8 +307,8 @@ fn a_refused_record_does_not_stop_the_others() {
 #[test]
 fn the_count_in_the_notification_is_the_number_of_records_done() {
     let _guard = reset();
-    let posts = setup();
     let client = signed_in(None);
+    let posts = setup(&client);
     list(&client, SLUG);
     // A repeated id counts once.
     apply(&client, "trash", &[1, 1, 2]);
@@ -313,7 +320,9 @@ fn the_count_in_the_notification_is_the_number_of_records_done() {
     // A record that does not exist is reported, the other is done.
     apply(&client, "publish", &[1, 99]);
     let html = list(&client, SLUG);
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(html.contains("1 of 2 records processed."), "{html}");
     assert!(html.contains("A selected record was not found."), "{html}");
     assert_eq!(posts.status(1).as_deref(), Some("publish"));
@@ -322,8 +331,8 @@ fn the_count_in_the_notification_is_the_number_of_records_done() {
 #[test]
 fn nothing_selected_or_no_action_chosen_changes_nothing() {
     let _guard = reset();
-    let posts = setup();
     let client = signed_in(None);
+    let posts = setup(&client);
     list(&client, SLUG);
     let (status, _) = apply(&client, "trash", &[]);
     assert_eq!(status, Status::SeeOther);
@@ -331,17 +340,21 @@ fn nothing_selected_or_no_action_chosen_changes_nothing() {
     let (status, _) = apply(&client, "", &[1]);
     assert_eq!(status, Status::SeeOther);
     assert!(list(&client, SLUG).contains("Select an action to apply."));
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(posts.status(1).as_deref(), Some("publish"));
 }
 
 #[test]
 fn an_unknown_action_a_missing_token_or_a_list_without_bulk_actions_is_refused() {
     let _guard = reset();
-    let posts = setup();
-    let plain = Posts::new();
-    register_runtime(base(PLAIN, &plain).row_action(RowAction::make("noop"))).expect("plain");
     let client = signed_in(None);
+    let posts = setup(&client);
+    let plain = Posts::new();
+    registries_of(&client)
+        .register_runtime(base(PLAIN, &plain).row_action(RowAction::make("noop")))
+        .expect("plain");
     list(&client, SLUG);
     let (unknown, _) = apply(&client, "burn", &[1]);
     let (on_plain, _) = apply_to(&client, PLAIN, "trash", &[1]);
@@ -352,8 +365,12 @@ fn an_unknown_action_a_missing_token_or_a_list_without_bulk_actions_is_refused()
         .body("bulk_action=trash&ids%5B%5D=1")
         .dispatch()
         .status();
-    unregister_runtime(SLUG).expect("unregister");
-    unregister_runtime(PLAIN).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(PLAIN)
+        .expect("unregister");
     assert_eq!(unknown, Status::NotFound);
     assert_eq!(on_plain, Status::NotFound);
     assert_eq!(no_resource, Status::NotFound);
@@ -380,11 +397,12 @@ impl Policy for NoLocked {
 #[test]
 fn a_user_without_the_ability_is_refused_and_nothing_changes() {
     let _guard = reset();
-    let posts = setup();
-    register_policy(SLUG, NoLocked);
+    let client = client(None);
+    let posts = setup(&client);
+    registries_of(&client).register_policy(SLUG, NoLocked);
     let t = test_db();
     t.run(async {
-        ignite_panel::register_runtime_permissions(&t.db, SLUG)
+        ignite_panel::register_runtime_permissions(&t.db, &registries_of(&client), SLUG)
             .await
             .expect("permissions");
         authz::create_role(&t.db, "ba-editors").await.expect("role");
@@ -400,7 +418,7 @@ fn a_user_without_the_ability_is_refused_and_nothing_changes() {
             .await
             .expect("assign");
     });
-    let client = signed_in_as(None, "ed@example.test", PASSWORD);
+    sign_in(&client, "/admin", "ed@example.test", PASSWORD);
     let html = list(&client, SLUG);
     // Move to Trash and Erase need the delete ability: only Publish is listed.
     assert!(
@@ -414,8 +432,10 @@ fn a_user_without_the_ability_is_refused_and_nothing_changes() {
     // The policy refuses the update of the locked post, the other is published.
     let (publish, _) = apply(&client, "publish", &[2, 3]);
     let html = list(&client, SLUG);
-    unregister_policy(SLUG);
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client).unregister_policy(SLUG);
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
 
     assert_eq!(trash, Status::Forbidden);
     assert_eq!(erase, Status::Forbidden);
@@ -434,10 +454,11 @@ fn a_user_without_the_ability_is_refused_and_nothing_changes() {
 #[test]
 fn a_user_with_no_ability_for_any_action_sees_no_checkboxes() {
     let _guard = reset();
-    let _posts = setup();
+    let client = client(None);
+    let _posts = setup(&client);
     let t = test_db();
     t.run(async {
-        ignite_panel::register_runtime_permissions(&t.db, SLUG)
+        ignite_panel::register_runtime_permissions(&t.db, &registries_of(&client), SLUG)
             .await
             .expect("permissions");
         authz::create_role(&t.db, "ba-readers").await.expect("role");
@@ -451,10 +472,12 @@ fn a_user_with_no_ability_for_any_action_sees_no_checkboxes() {
             .await
             .expect("assign");
     });
-    let client = signed_in_as(None, "rae@example.test", PASSWORD);
+    sign_in(&client, "/admin", "rae@example.test", PASSWORD);
     let html = list(&client, SLUG);
     let (status, _) = apply(&client, "publish", &[1]);
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     // Publish needs update, which this role lacks: nothing listed, nothing run.
     assert!(!html.contains("ig-bulk-form"), "{html}");
     assert!(!html.contains(r#"name="ids[]""#));

@@ -9,8 +9,8 @@ mod common;
 use common::memory::Memory;
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, Database, FieldDef, FieldKindDef, ListQuery,
-    Page, Row, RuntimeData, RuntimeFuture, RuntimeResource,
+    ColumnDef, Database, FieldDef, FieldKindDef, ListQuery, Page, Row, RuntimeData, RuntimeFuture,
+    RuntimeResource,
 };
 use rocket::http::{ContentType, Status};
 use rocket::local::blocking::Client;
@@ -71,31 +71,31 @@ fn supports() -> FieldKindDef {
     ])
 }
 
-fn setup(rows: Vec<Value>) -> Memory {
+fn setup(client: &Client, rows: Vec<Value>) -> Memory {
     let data = Types(Memory::with(rows));
-    let _ = unregister_runtime(SLUG);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Post types", "Post type", data.clone())
-            .field(field("plural", "Plural label", FieldKindDef::Text))
-            .field(field("supports", "Supports", supports()))
-            .field(field(
-                "taxonomies",
-                "Taxonomies",
-                FieldKindDef::CheckboxList(Vec::new()),
-            ))
-            .field(field(
-                "screens",
-                "Screens",
-                FieldKindDef::Repeater(vec![field("hide", "Hide on screen", supports())]),
-            ))
-            .column(ColumnDef {
-                key: "plural".into(),
-                label: "Plural label".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Post types", "Post type", data.clone())
+                .field(field("plural", "Plural label", FieldKindDef::Text))
+                .field(field("supports", "Supports", supports()))
+                .field(field(
+                    "taxonomies",
+                    "Taxonomies",
+                    FieldKindDef::CheckboxList(Vec::new()),
+                ))
+                .field(field(
+                    "screens",
+                    "Screens",
+                    FieldKindDef::Repeater(vec![field("hide", "Hide on screen", supports())]),
+                ))
+                .column(ColumnDef {
+                    key: "plural".into(),
+                    label: "Plural label".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     data.0
 }
 
@@ -119,19 +119,24 @@ fn list(data: &Memory, key: &str) -> Value {
 #[test]
 fn the_choices_render_as_checkboxes_with_the_stored_ones_ticked() {
     let _guard = reset();
-    setup(vec![json!({
-        "id": 1,
-        "plural": "Books",
-        "supports": r#"["title","thumbnail"]"#,
-        "taxonomies": r#"["genre"]"#,
-    })]);
     let client = signed_in(None);
+    setup(
+        &client,
+        vec![json!({
+            "id": 1,
+            "plural": "Books",
+            "supports": r#"["title","thumbnail"]"#,
+            "taxonomies": r#"["genre"]"#,
+        })],
+    );
     let html = client
         .get(format!("/admin/{SLUG}/1/edit"))
         .dispatch()
         .into_string()
         .unwrap();
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(
         html.contains(r#"<input type="hidden" name="supports[]" value="">"#),
         "{html}"
@@ -159,8 +164,8 @@ fn the_choices_render_as_checkboxes_with_the_stored_ones_ticked() {
 #[test]
 fn the_ticked_values_are_stored_as_a_json_list() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
@@ -179,7 +184,9 @@ fn the_ticked_values_are_stored_as_a_json_list() {
         &format!("/admin/{SLUG}/1"),
         "plural=Books&supports%5B%5D=&taxonomies%5B%5D=",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     assert_eq!(data.value(1, "supports"), Value::Null);
 }
@@ -187,15 +194,17 @@ fn the_ticked_values_are_stored_as_a_json_list() {
 #[test]
 fn a_value_that_is_not_a_choice_is_refused() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = post(
         &client,
         &format!("/admin/{SLUG}"),
         "plural=Books&supports%5B%5D=title&supports%5B%5D=comments&taxonomies%5B%5D=post_tag",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::UnprocessableEntity);
     assert_eq!(
         html.matches(">Choose one of the options.</p>").count(),
@@ -212,8 +221,8 @@ fn a_value_that_is_not_a_choice_is_refused() {
 #[test]
 fn a_checkbox_list_works_inside_a_repeater_row() {
     let _guard = reset();
-    let data = setup(Vec::new());
     let client = signed_in(None);
+    let data = setup(&client, Vec::new());
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (_, html) = post(
         &client,
@@ -230,7 +239,9 @@ fn a_checkbox_list_works_inside_a_repeater_row() {
         "plural=Books&screens=&screens%5B0%5D%5B_ignite_row%5D=1\
          &screens%5B0%5D%5Bhide%5D%5B%5D=&screens%5B0%5D%5Bhide%5D%5B%5D=editor",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     assert_eq!(list(&data, "screens"), json!([{"hide": ["editor"]}]));
 }

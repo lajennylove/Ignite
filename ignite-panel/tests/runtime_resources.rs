@@ -11,8 +11,8 @@ mod common;
 use common::*;
 use ignite_core::IgniteResource;
 use ignite_core::{
-    register_runtime, unregister_runtime, ColumnDef, Database, FieldDef, FieldKindDef, ListQuery,
-    Page, Row, RuntimeData, RuntimeError, RuntimeFuture, RuntimeResource,
+    ColumnDef, Database, FieldDef, FieldKindDef, ListQuery, Page, Row, RuntimeData, RuntimeError,
+    RuntimeFuture, RuntimeResource,
 };
 use ignite_panel::{authz, Ignite};
 use orbit_orm::{Error as OrbitError, Model, OrbitModel, Value};
@@ -160,7 +160,9 @@ fn a_resource_registered_while_serving_has_navigation_list_forms_and_delete() {
         "not yet registered"
     );
 
-    register_runtime(books("books")).expect("register");
+    registries_of(&client)
+        .register_runtime(books("books"))
+        .expect("register");
 
     // Navigation, on the next request.
     let home = client.get("/admin").dispatch().into_string().unwrap();
@@ -238,20 +240,26 @@ fn a_resource_registered_while_serving_has_navigation_list_forms_and_delete() {
     assert_eq!(response.status(), Status::SeeOther);
     assert_eq!(count_books(), 1);
 
-    unregister_runtime("books").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("books")
+        .expect("unregister");
 }
 
 #[test]
 fn an_unregistered_resource_leaves_the_navigation_and_its_routes_are_404() {
     let _guard = reset_books();
     let client = signed_in(None);
-    register_runtime(books("gone-books")).expect("register");
+    registries_of(&client)
+        .register_runtime(books("gone-books"))
+        .expect("register");
     assert_eq!(
         client.get("/admin/gone-books").dispatch().status(),
         Status::Ok
     );
 
-    unregister_runtime("gone-books").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("gone-books")
+        .expect("unregister");
 
     let home = client.get("/admin").dispatch().into_string().unwrap();
     assert!(!home.contains(r#"href="/admin/gone-books""#), "{home}");
@@ -279,14 +287,19 @@ fn an_unregistered_resource_leaves_the_navigation_and_its_routes_are_404() {
 fn a_slug_of_a_static_resource_or_a_panel_page_is_refused() {
     let _guard = reset_books();
     // Building the panel reserves the slugs of its static resources and of its pages.
-    let _client = client(None);
+    let client = client(None);
 
     for slug in ["widgets", "login", "profile"] {
-        let error = register_runtime(books(slug)).unwrap_err();
+        let error = registries_of(&client)
+            .register_runtime(books(slug))
+            .unwrap_err();
         assert_eq!(error, RuntimeError::SlugTaken(slug.to_string()));
     }
     assert_eq!(
-        register_runtime(books("widgets")).unwrap_err().to_string(),
+        registries_of(&client)
+            .register_runtime(books("widgets"))
+            .unwrap_err()
+            .to_string(),
         "the slug `widgets` is already used by another Ignite resource"
     );
 }
@@ -295,7 +308,9 @@ fn a_slug_of_a_static_resource_or_a_panel_page_is_refused() {
 fn a_runtime_resource_gets_its_permissions_and_obeys_them() {
     let _guard = reset_books();
     let admin = signed_in(None);
-    register_runtime(books("ruled-books")).expect("register");
+    registries_of(&admin)
+        .register_runtime(books("ruled-books"))
+        .expect("register");
     // The next request registers the permission rows.
     admin.get("/admin").dispatch();
     let t = test_db();
@@ -321,7 +336,14 @@ fn a_runtime_resource_gets_its_permissions_and_obeys_them() {
             .await
             .expect("assign");
     });
-    let reader = signed_in_as(None, "reader@example.test", PASSWORD);
+    let reader = client_with(|ignite| {
+        ignite
+            .registries()
+            .register_runtime(books("ruled-books"))
+            .expect("register");
+        ignite
+    });
+    common::sign_in(&reader, "/admin", "reader@example.test", PASSWORD);
     let home = reader.get("/admin").dispatch().into_string().unwrap();
     assert!(home.contains(r#"href="/admin/ruled-books""#));
     assert!(!home.contains(r#"href="/admin/widgets""#));
@@ -334,24 +356,30 @@ fn a_runtime_resource_gets_its_permissions_and_obeys_them() {
         Status::Forbidden
     );
 
-    unregister_runtime("ruled-books").expect("unregister");
+    registries_of(&admin)
+        .unregister_runtime("ruled-books")
+        .expect("unregister");
 }
 
 #[test]
 fn the_app_creates_the_permissions_when_it_registers_so_a_grant_works_at_once() {
     let _guard = reset_books();
     // The panel is running, but no request is made after the registration.
-    let _client = client(None);
+    let client = client(None);
     let t = test_db();
 
-    register_runtime(books("granted-books")).expect("register");
+    registries_of(&client)
+        .register_runtime(books("granted-books"))
+        .expect("register");
     t.run(ignite_panel::register_runtime_permissions(
         &t.db,
+        &registries_of(&client),
         "granted-books",
     ))
     .expect("register permissions");
     t.run(ignite_panel::register_runtime_permissions(
         &t.db,
+        &registries_of(&client),
         "granted-books",
     ))
     .expect("again changes nothing");
@@ -370,18 +398,21 @@ fn the_app_creates_the_permissions_when_it_registers_so_a_grant_works_at_once() 
         5
     );
 
-    unregister_runtime("granted-books").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("granted-books")
+        .expect("unregister");
 }
 
 #[test]
 fn permissions_are_not_created_for_a_slug_that_is_not_registered() {
     let _guard = reset_books();
-    let _client = client(None);
+    let client = client(None);
     let t = test_db();
 
     let error = t
         .run(ignite_panel::register_runtime_permissions(
             &t.db,
+            &registries_of(&client),
             "missing-books",
         ))
         .unwrap_err();
@@ -446,7 +477,9 @@ fn a_cleared_optional_field_is_null_on_edit_for_runtime_and_derived_resources() 
 
     // The runtime path.
     let client = signed_in(None);
-    register_runtime(books("cleared-books")).expect("register");
+    registries_of(&client)
+        .register_runtime(books("cleared-books"))
+        .expect("register");
     let absent = client
         .post("/admin/cleared-books/1")
         .header(ContentType::Form)
@@ -460,7 +493,9 @@ fn a_cleared_optional_field_is_null_on_edit_for_runtime_and_derived_resources() 
         .body(with_token(&client, "title=Dune&pages="))
         .dispatch()
         .status();
-    unregister_runtime("cleared-books").expect("unregister");
+    registries_of(&client)
+        .unregister_runtime("cleared-books")
+        .expect("unregister");
     assert_eq!(absent, Status::SeeOther);
     assert_eq!(kept, Some(412), "runtime: a field not sent keeps its value");
     assert_eq!(blank, Status::SeeOther);

@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ActingUser, ColumnDef, Database, FieldDef, FieldKindDef,
-    ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource, ValidationError,
+    ActingUser, ColumnDef, Database, FieldDef, FieldKindDef, ListQuery, Page, Row, RuntimeData,
+    RuntimeFuture, RuntimeResource, ValidationError,
 };
 use rocket::http::{ContentType, Status};
 use rocket::local::blocking::Client;
@@ -118,21 +118,21 @@ fn text(name: &str, label: &str) -> FieldDef {
     }
 }
 
-fn setup() -> Settings {
+fn setup(client: &Client) -> Settings {
     let settings = Settings::default();
-    let _ = unregister_runtime(SLUG);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Settings", "Setting", settings.clone())
-            .field(text("title", "Site title"))
-            .field(text("email", "Administration email"))
-            .column(ColumnDef {
-                key: "title".into(),
-                label: "Site title".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Settings", "Setting", settings.clone())
+                .field(text("title", "Site title"))
+                .field(text("email", "Administration email"))
+                .column(ColumnDef {
+                    key: "title".into(),
+                    label: "Site title".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     settings
 }
 
@@ -153,15 +153,17 @@ fn error_slot(message: &str) -> String {
 #[test]
 fn a_refused_create_shows_each_message_under_its_field_with_the_values_kept() {
     let _guard = reset();
-    let settings = setup();
     let client = signed_in(None);
+    let settings = setup(&client);
     client.get(format!("/admin/{SLUG}/new")).dispatch();
     let (status, html) = submit(
         &client,
         &format!("/admin/{SLUG}"),
         "title=WordPress&email=admin%40localhost",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::UnprocessableEntity);
     let title = html.find(r#"data-ignite-field="title""#).unwrap();
     let email = html.find(r#"data-ignite-field="email""#).unwrap();
@@ -180,14 +182,14 @@ fn a_refused_create_shows_each_message_under_its_field_with_the_values_kept() {
 #[test]
 fn a_refused_update_shows_its_message_and_an_accepted_one_saves() {
     let _guard = reset();
-    let settings = setup();
+    let client = signed_in(None);
+    let settings = setup(&client);
     settings.0.lock().unwrap().push(
         json!({"id": 1, "title": "My site", "email": "a@example.test"})
             .as_object()
             .unwrap()
             .clone(),
     );
-    let client = signed_in(None);
     client.get(format!("/admin/{SLUG}/1/edit")).dispatch();
     let (status, html) = submit(
         &client,
@@ -207,7 +209,9 @@ fn a_refused_update_shows_its_message_and_an_accepted_one_saves() {
         &format!("/admin/{SLUG}/1"),
         "title=Blog&email=a%40example.test",
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::SeeOther);
     assert_eq!(settings.0.lock().unwrap()[0]["title"], json!("Blog"));
 }

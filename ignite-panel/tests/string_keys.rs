@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, ActingUser, ColumnDef, Database, FieldDef, FieldKindDef,
-    ListQuery, Operation, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource, ValidationError,
+    ActingUser, ColumnDef, Database, FieldDef, FieldKindDef, ListQuery, Operation, Page, Row,
+    RuntimeData, RuntimeFuture, RuntimeResource, ValidationError,
 };
 use orbit_orm::Error;
 use rocket::http::{ContentType, Status};
@@ -115,7 +115,7 @@ fn field(name: &str, label: &str) -> FieldDef {
     }
 }
 
-fn setup() -> Types {
+fn setup(client: &Client) -> Types {
     let data = Types::default();
     for (key, label) in [("book", "Books"), ("new type", "New types")] {
         data.0.lock().unwrap().push(
@@ -125,21 +125,21 @@ fn setup() -> Types {
                 .clone(),
         );
     }
-    let _ = unregister_runtime(SLUG);
-    register_runtime(
-        RuntimeResource::new(SLUG, "Post types", "Post type", data.clone())
-            .field(field("key", "Post type key"))
-            .field(field("label", "Plural label"))
-            .record_route_key_name("key")
-            .disabled_on("key", &[Operation::Edit])
-            .column(ColumnDef {
-                key: "label".into(),
-                label: "Plural label".into(),
-                sortable: false,
-                searchable: false,
-            }),
-    )
-    .expect("register");
+    registries_of(client)
+        .register_runtime(
+            RuntimeResource::new(SLUG, "Post types", "Post type", data.clone())
+                .field(field("key", "Post type key"))
+                .field(field("label", "Plural label"))
+                .record_route_key_name("key")
+                .disabled_on("key", &[Operation::Edit])
+                .column(ColumnDef {
+                    key: "label".into(),
+                    label: "Plural label".into(),
+                    sortable: false,
+                    searchable: false,
+                }),
+        )
+        .expect("register");
     data
 }
 
@@ -161,10 +161,12 @@ fn post(client: &Client, path: &str, body: &str) -> Status {
 #[test]
 fn the_list_links_each_record_by_its_key() {
     let _guard = reset();
-    setup();
     let client = signed_in(None);
+    setup(&client);
     let (status, html) = get(&client, &format!("/admin/{SLUG}"));
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert_eq!(status, Status::Ok, "{html}");
     assert!(
         html.contains(r#"href="/admin/sk-types/book/edit">Edit</a>"#),
@@ -177,8 +179,8 @@ fn the_list_links_each_record_by_its_key() {
 #[test]
 fn the_edit_form_is_addressed_by_the_key_and_locks_it() {
     let _guard = reset();
-    let data = setup();
     let client = signed_in(None);
+    let data = setup(&client);
     let (status, html) = get(&client, &format!("/admin/{SLUG}/book/edit"));
     assert_eq!(status, Status::Ok);
     assert!(
@@ -207,14 +209,16 @@ fn the_edit_form_is_addressed_by_the_key_and_locks_it() {
     let (status, html) = get(&client, &format!("/admin/{SLUG}/new%20type/edit"));
     assert_eq!(status, Status::Ok, "{html}");
     assert!(html.contains(r#"action="/admin/sk-types/new%20type""#));
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
 }
 
 #[test]
 fn the_key_is_set_on_create_and_unknown_keys_are_404() {
     let _guard = reset();
-    let data = setup();
     let client = signed_in(None);
+    let data = setup(&client);
     let (_, html) = get(&client, &format!("/admin/{SLUG}/new"));
     assert!(
         !html.contains("<fieldset disabled"),
@@ -236,7 +240,9 @@ fn the_key_is_set_on_create_and_unknown_keys_are_404() {
         post(&client, &format!("/admin/{SLUG}/movie/delete"), ""),
         Status::SeeOther
     );
-    unregister_runtime(SLUG).expect("unregister");
+    registries_of(&client)
+        .unregister_runtime(SLUG)
+        .expect("unregister");
     assert!(data.get("movie").is_none());
 }
 

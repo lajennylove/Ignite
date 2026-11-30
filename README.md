@@ -184,20 +184,22 @@ The checks on `Field` (`check_required`, `check_whole_number`, `check_decimal`, 
 
 ### Runtime resources
 
-A resource can also be defined by data while the app runs, such as a custom post type that a site owner creates in the admin. Build a `RuntimeResource` from its slug, titles, `FieldDef`s and `ColumnDef`s (owned twins of `Field` and `Column`; `FieldDef::from(field)` converts a static one), give it a `RuntimeData` that reads and writes its rows as JSON maps, and add it with `register_runtime`. Definitions stay owned: editing and registering a resource again keeps no copy of the old one, and removing it frees everything, field names included (its form errors are keyed by owned `String`s). A field name must be a lowercase identifier: lowercase letters, digits and `_`, starting with a letter, at most 64 bytes, as a column name is. `register_runtime` refuses any other name with `RuntimeError::InvalidFieldName`, and two fields with one name with `RuntimeError::DuplicateField`.
+A resource can also be defined by data while the app runs, such as a custom post type that a site owner creates in the admin. Build a `RuntimeResource` from its slug, titles, `FieldDef`s and `ColumnDef`s (owned twins of `Field` and `Column`; `FieldDef::from(field)` converts a static one), give it a `RuntimeData` that reads and writes its rows as JSON maps, and add it with `register_runtime` on the app's registries (`Ignite::registries()`). Definitions stay owned: editing and registering a resource again keeps no copy of the old one, and removing it frees everything, field names included (its form errors are keyed by owned `String`s). A field name must be a lowercase identifier: lowercase letters, digits and `_`, starting with a letter, at most 64 bytes, as a column name is. `Registries::register_runtime` refuses any other name with `RuntimeError::InvalidFieldName`, and two fields with one name with `RuntimeError::DuplicateField`.
 
 ```rust
-use ignite_core::{register_runtime, unregister_runtime, ColumnDef, FieldDef, FieldKindDef, RuntimeResource};
+use ignite_core::{ColumnDef, FieldDef, FieldKindDef, RuntimeResource};
 
-register_runtime(
+// `ignite.registries()` is the app's own set of registries: another app in the same process has its own.
+let registries = ignite.registries();
+registries.register_runtime(
     RuntimeResource::new("books", "Books", "Book", BookData)
         .field(FieldDef { name: "title".into(), label: "Title".into(), kind: FieldKindDef::Text, required: true })
         .column(ColumnDef { key: "title".into(), label: "Title".into(), sortable: true, searchable: true }),
 )?;
-unregister_runtime("books")?;
+registries.unregister_runtime("books")?;
 ```
 
-The panel serves it at `/admin/<slug>` with the same list, forms, checks and delete action as a static resource, and shows it in the navigation, from the next request on. Ignite assumes no table layout: `RuntimeData` decides where the rows live. A row needs a numeric `id`. A slug that is not valid is refused with `RuntimeError::InvalidSlug`, and a slug that a static resource, another runtime resource or a panel page (such as `login`) uses with `RuntimeError::SlugTaken`; `unregister_runtime` of a slug that is not registered returns `RuntimeError::NotRegistered`. On edit, an optional field sent blank comes to `RuntimeData::update` as `null`, and one the form did not send and a blank password are left out of the row, as for a derived resource. Call `ignite_panel::register_runtime_permissions(&db, "books").await?` right after `register_runtime` (it refuses a slug that is not registered), so its five permissions exist at once and a role can be granted them; without the call, the panel creates them on the next signed-in request. They stay when the resource is removed. A unique-index violation shows as "<label> is already taken." only when the index is named `{slug}_{field}_unique`, as for a static resource; a `RuntimeData` that stores values elsewhere should check uniqueness itself. A runtime resource has no dashboard cards or table yet.
+The panel serves it at `/admin/<slug>` with the same list, forms, checks and delete action as a static resource, and shows it in the navigation, from the next request on. Ignite assumes no table layout: `RuntimeData` decides where the rows live. A row needs a numeric `id`. A slug that is not valid is refused with `RuntimeError::InvalidSlug`, and a slug that a static resource, another runtime resource or a panel page (such as `login`) uses with `RuntimeError::SlugTaken`; `Registries::unregister_runtime` of a slug that is not registered returns `RuntimeError::NotRegistered`. On edit, an optional field sent blank comes to `RuntimeData::update` as `null`, and one the form did not send and a blank password are left out of the row, as for a derived resource. Call `ignite_panel::register_runtime_permissions(&db, &registries, "books").await?` right after `register_runtime` (it refuses a slug that is not registered), so its five permissions exist at once and a role can be granted them; without the call, the panel creates them on the next signed-in request. They stay when the resource is removed. A unique-index violation shows as "<label> is already taken." only when the index is named `{slug}_{field}_unique`, as for a static resource; a `RuntimeData` that stores values elsewhere should check uniqueness itself. A runtime resource has no dashboard cards or table yet.
 
 ### Conditional fields
 
@@ -528,10 +530,10 @@ Ignite::new()
 An ability opens a resource to a role. Which records a user sees, and what they may do with each one, is decided per user and per record, as a Filament resource does with `getEloquentQuery()` and a Laravel policy:
 
 - The panel passes the signed-in user, an `ActingUser` (id, name, email, `can(ability)`, `is_super_admin()`), to the resource's queries: the `list_for`, `find_for`, `create_for`, `update_for`, `delete_for` and `options_for` methods of `RuntimeData` and `IgniteResource`. Override `list_for` and `find_for` to restrict the records to the user, such as an author who sees only their own posts. A record that `find_for` does not return is 404 on the edit form, its save and the delete. `options_for` gives the user's choices of a select, so a choice left out cannot be saved. By default each one calls the method without the user, so a resource that does not override them behaves as before.
-- A `Policy` decides `view_any`, `view`, `create`, `update` and `delete` for the user and, for the last three, the record. Register it for the resource's slug with `register_policy("posts", PostPolicy)`, as `Gate::policy` does; `unregister_policy` removes it. Each method allows by default. An action needs the ability and the policy, as a policy that Filament Shield generates checks the permission first; a super-admin passes every policy. A refusal is 403, and the navigation entry, the New button and each record's Edit and Delete buttons show only what the policy allows. The panel has no detail page yet, so nothing asks `view`.
+- A `Policy` decides `view_any`, `view`, `create`, `update` and `delete` for the user and, for the last three, the record. Register it for the resource's slug on the app's registries with `register_policy("posts", PostPolicy)`, as `Gate::policy` does; `unregister_policy` removes it. Each method allows by default. An action needs the ability and the policy, as a policy that Filament Shield generates checks the permission first; a super-admin passes every policy. A refusal is 403, and the navigation entry, the New button and each record's Edit and Delete buttons show only what the policy allows. The panel has no detail page yet, so nothing asks `view`.
 
 ```rust
-use ignite_core::{register_policy, ActingUser, Database, Policy, Row, RuntimeFuture};
+use ignite_core::{ActingUser, Database, Policy, Row, RuntimeFuture};
 
 struct PostPolicy;
 
@@ -542,7 +544,7 @@ impl Policy for PostPolicy {
     }
 }
 
-register_policy("posts", PostPolicy);
+ignite.registries().register_policy("posts", PostPolicy);
 ```
 
 An app route gets the same user from the guard: `admin_user.acting_user()`.

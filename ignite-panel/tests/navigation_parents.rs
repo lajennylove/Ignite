@@ -11,8 +11,7 @@ mod common;
 
 use common::*;
 use ignite_core::{
-    register_runtime, unregister_runtime, IgniteResource, ListQuery, Page, Row, RuntimeData,
-    RuntimeFuture, RuntimeResource,
+    IgniteResource, ListQuery, Page, Row, RuntimeData, RuntimeFuture, RuntimeResource,
 };
 use orbit_orm::{Database, OrbitModel};
 use rocket::http::Status;
@@ -52,9 +51,12 @@ fn parent(label: &str) -> String {
 
 /// Posts (sort 1), Pages (sort 2) and Books (sort 3) in Content, and Tags, a taxonomy
 /// attached to the post types `tags_parents`; `hidden` are left out of the navigation.
-fn register(tags_parents: &[&str], hidden: &[&str]) {
+fn register(client: &Client, tags_parents: &[&str], hidden: &[&str]) {
+    // Each test serves one app, and a test may register the same slugs again: drop the old
+    // registrations of this app first.
+    let registries = registries_of(client);
     for slug in SLUGS {
-        let _ = unregister_runtime(slug);
+        let _ = registries.unregister_runtime(slug);
     }
     let entry = |slug: &str, title: &str, sort: i32| {
         RuntimeResource::new(slug, title, title, NoRows)
@@ -63,28 +65,28 @@ fn register(tags_parents: &[&str], hidden: &[&str]) {
             .navigation_create_item(false)
             .should_register_navigation(!hidden.contains(&slug))
     };
-    register_runtime(entry("np-posts", "Posts", 1)).expect("register");
-    register_runtime(entry("np-pages", "Pages", 2)).expect("register");
-    register_runtime(entry("np-books", "Books", 3)).expect("register");
-    register_runtime(
-        entry("np-tags", "Tags", 1).navigation_parent_items(tags_parents.iter().copied()),
-    )
-    .expect("register");
-}
-
-fn unregister() {
-    for slug in SLUGS {
-        let _ = unregister_runtime(slug);
-    }
+    registries_of(client)
+        .register_runtime(entry("np-posts", "Posts", 1))
+        .expect("register");
+    registries_of(client)
+        .register_runtime(entry("np-pages", "Pages", 2))
+        .expect("register");
+    registries_of(client)
+        .register_runtime(entry("np-books", "Books", 3))
+        .expect("register");
+    registries_of(client)
+        .register_runtime(
+            entry("np-tags", "Tags", 1).navigation_parent_items(tags_parents.iter().copied()),
+        )
+        .expect("register");
 }
 
 #[test]
 fn a_multi_parent_entry_renders_under_each_parent_in_the_order_given() {
     let _guard = reset();
-    register(&["np-posts", "Pages"], &[]);
     let client = signed_in(None);
+    register(&client, &["np-posts", "Pages"], &[]);
     let nav = sidebar(&page(&client, "/admin"));
-    unregister();
     let tags = child("np-tags", "Tags");
     assert_eq!(nav.matches(&tags).count(), 2, "{nav}");
     let order = [
@@ -105,10 +107,9 @@ fn a_multi_parent_entry_renders_under_each_parent_in_the_order_given() {
 #[test]
 fn on_its_own_page_a_multi_parent_entry_is_current_under_its_first_parent_only() {
     let _guard = reset();
-    register(&["np-posts", "np-pages"], &[]);
     let client = signed_in(None);
+    register(&client, &["np-posts", "np-pages"], &[]);
     let nav = sidebar(&page(&client, "/admin/np-tags"));
-    unregister();
     assert_eq!(nav.matches(r#"aria-current="page""#).count(), 1, "{nav}");
     assert_eq!(nav.matches("data-ig-nav-open").count(), 1, "{nav}");
     let current = at(
@@ -122,11 +123,10 @@ fn on_its_own_page_a_multi_parent_entry_is_current_under_its_first_parent_only()
 #[test]
 fn an_entry_is_left_out_of_the_navigation_but_its_page_answers() {
     let _guard = reset();
-    register(&[], &["np-books"]);
     let client = signed_in(None);
+    register(&client, &[], &["np-books"]);
     let nav = sidebar(&page(&client, "/admin"));
     let books = client.get("/admin/np-books").dispatch().status();
-    unregister();
     assert!(!nav.contains("Books"), "{nav}");
     assert!(nav.contains(&parent("Posts")), "{nav}");
     assert_eq!(
@@ -139,14 +139,17 @@ fn an_entry_is_left_out_of_the_navigation_but_its_page_answers() {
 #[test]
 fn an_entry_whose_parents_are_all_hidden_is_absent() {
     let _guard = reset();
-    // One parent hidden: Tags shows under the other only.
-    register(&["np-posts", "np-pages"], &["np-posts"]);
     let client = signed_in(None);
+    // One parent hidden: Tags shows under the other only.
+    register(&client, &["np-posts", "np-pages"], &["np-posts"]);
     let one = sidebar(&page(&client, "/admin"));
     // Every parent hidden: Tags is not listed at all, neither under a parent nor on its own.
-    register(&["np-posts", "np-pages"], &["np-posts", "np-pages"]);
+    register(
+        &client,
+        &["np-posts", "np-pages"],
+        &["np-posts", "np-pages"],
+    );
     let none = sidebar(&page(&client, "/admin"));
-    unregister();
     assert_eq!(one.matches(&child("np-tags", "Tags")).count(), 1, "{one}");
     assert!(at(&one, &parent("Pages")) < at(&one, &child("np-tags", "Tags")));
     assert!(!one.contains(&parent("Posts")), "{one}");
@@ -158,30 +161,29 @@ fn an_entry_whose_parents_are_all_hidden_is_absent() {
 #[test]
 fn a_single_parent_still_works_and_the_list_adds_to_it() {
     let _guard = reset();
-    for slug in SLUGS {
-        let _ = unregister_runtime(slug);
-    }
-    register_runtime(
-        RuntimeResource::new("np-posts", "Posts", "Post", NoRows).navigation_group("Content"),
-    )
-    .expect("register");
-    register_runtime(
-        RuntimeResource::new("np-pages", "Pages", "Page", NoRows)
-            .navigation_group("Content")
-            .navigation_sort(5),
-    )
-    .expect("register");
-    register_runtime(
-        RuntimeResource::new("np-tags", "Tags", "Tag", NoRows)
-            .navigation_group("Content")
-            .navigation_parent_item("Posts")
-            // Named twice: listed once under Posts.
-            .navigation_parent_items(["np-pages", "np-posts"]),
-    )
-    .expect("register");
     let client = signed_in(None);
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("np-posts", "Posts", "Post", NoRows).navigation_group("Content"),
+        )
+        .expect("register");
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("np-pages", "Pages", "Page", NoRows)
+                .navigation_group("Content")
+                .navigation_sort(5),
+        )
+        .expect("register");
+    registries_of(&client)
+        .register_runtime(
+            RuntimeResource::new("np-tags", "Tags", "Tag", NoRows)
+                .navigation_group("Content")
+                .navigation_parent_item("Posts")
+                // Named twice: listed once under Posts.
+                .navigation_parent_items(["np-pages", "np-posts"]),
+        )
+        .expect("register");
     let nav = sidebar(&page(&client, "/admin"));
-    unregister();
     assert_eq!(nav.matches(&child("np-tags", "Tags")).count(), 2, "{nav}");
 }
 
