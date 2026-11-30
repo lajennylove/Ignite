@@ -281,7 +281,7 @@ fn reset_posts() -> (std::sync::MutexGuard<'static, ()>, Client, Authors) {
     );
     register_posts(&registries_of(&admin), PostPolicy);
     let authors = t.run(async {
-        ignite_panel::register_runtime_permissions(&t.db, &registries_of(&admin), SLUG)
+        ignite_panel::register_runtime_permissions_in(&t.db, &registries_of(&admin), SLUG)
             .await
             .expect("permissions");
         authz::create_role(&t.db, "authors").await.expect("role");

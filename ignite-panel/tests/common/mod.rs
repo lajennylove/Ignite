@@ -447,10 +447,50 @@ pub fn storage_dir() -> PathBuf {
     std::env::temp_dir().join(format!("ignite-test-storage-{}", std::process::id()))
 }
 
-/// The panel with the `Widgets` resource and the app's profile field, under `mount`.
+/// A client for the panel on its own app: `registries` are the app's, and no other app sees them.
+/// `configure` builds the panel further, as [`client_with`] does. Not signed in.
+pub fn client_with_registries(
+    registries: ignite_core::Registries,
+    configure: impl FnOnce(Ignite) -> Ignite,
+) -> Client {
+    ensure_secret();
+    let ignite = configure(builder_on(Some(registries), None));
+    Client::tracked(rocket::build().attach(ignite.fairing())).expect("valid rocket")
+}
+
+/// A client from [`client_with_registries`], signed in as the test user.
+pub fn signed_in_with_registries(
+    registries: ignite_core::Registries,
+    configure: impl FnOnce(Ignite) -> Ignite,
+) -> Client {
+    let client = client_with_registries(registries, configure);
+    sign_in(&client, "/admin", EMAIL, PASSWORD);
+    client
+}
+
+/// A client signed in as the test user, for the panel built with `Ignite::new()`, which serves
+/// the default app's registries. Only the tests of the free functions use it.
+pub fn signed_in_with_default_app(configure: impl FnOnce(Ignite) -> Ignite) -> Client {
+    ensure_secret();
+    let ignite = configure(builder_on(None, None));
+    let client = Client::tracked(rocket::build().attach(ignite.fairing())).expect("valid rocket");
+    sign_in(&client, "/admin", EMAIL, PASSWORD);
+    client
+}
+
+/// The panel with the `Widgets` resource and the app's profile field, under `mount`, on its own
+/// registries, so no other test in the binary sees what this one registers.
 fn builder(mount: Option<&str>) -> Ignite {
+    builder_on(Some(ignite_core::Registries::new()), mount)
+}
+
+/// The same panel, on `registries` when given and on the default app's otherwise.
+fn builder_on(registries: Option<ignite_core::Registries>, mount: Option<&str>) -> Ignite {
     // An app's own profile field, declared the way the developer declares it.
-    let mut ignite = Ignite::new()
+    let mut ignite = match registries {
+        Some(registries) => Ignite::with_registries(registries),
+        None => Ignite::new(),
+    }
         .storage_dir(storage_dir())
         .resource::<Widgets>()
         .profile_field(ignite_core::Field {

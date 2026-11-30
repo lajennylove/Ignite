@@ -402,7 +402,7 @@ fn a_user_without_the_ability_is_refused_and_nothing_changes() {
     registries_of(&client).register_policy(SLUG, NoLocked);
     let t = test_db();
     t.run(async {
-        ignite_panel::register_runtime_permissions(&t.db, &registries_of(&client), SLUG)
+        ignite_panel::register_runtime_permissions_in(&t.db, &registries_of(&client), SLUG)
             .await
             .expect("permissions");
         authz::create_role(&t.db, "ba-editors").await.expect("role");
@@ -458,7 +458,7 @@ fn a_user_with_no_ability_for_any_action_sees_no_checkboxes() {
     let _posts = setup(&client);
     let t = test_db();
     t.run(async {
-        ignite_panel::register_runtime_permissions(&t.db, &registries_of(&client), SLUG)
+        ignite_panel::register_runtime_permissions_in(&t.db, &registries_of(&client), SLUG)
             .await
             .expect("permissions");
         authz::create_role(&t.db, "ba-readers").await.expect("role");

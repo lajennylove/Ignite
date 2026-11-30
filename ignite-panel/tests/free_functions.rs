@@ -84,8 +84,8 @@ fn a_runtime_resource_registered_by_the_free_function_is_served_by_a_panel_with_
     let _guard = reset();
     ignite_core::register_runtime(books("compat-served")).expect("register");
 
-    // `signed_in_with` builds the panel with `Ignite::new()`, which takes no handle.
-    let client = signed_in_with(|ignite| ignite);
+    // `signed_in_with_default_app` builds the panel with `Ignite::new()`, which takes no handle.
+    let client = signed_in_with_default_app(|ignite| ignite);
     assert_eq!(
         client.get("/admin/compat-served").dispatch().status(),
         Status::Ok,
@@ -142,7 +142,7 @@ fn a_policy_registered_by_the_free_function_is_seen_by_a_panel_with_no_handle() 
     ignite_core::register_runtime(books("compat-policy")).expect("register");
     ignite_core::register_policy("compat-policy", Closed);
 
-    let client = signed_in_with(|ignite| ignite);
+    let client = signed_in_with_default_app(|ignite| ignite);
     assert!(
         registries_of(&client).policy("compat-policy").is_some(),
         "the panel built with no handle decides with the policy the free function registered"

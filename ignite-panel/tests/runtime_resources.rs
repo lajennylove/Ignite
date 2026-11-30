@@ -371,13 +371,13 @@ fn the_app_creates_the_permissions_when_it_registers_so_a_grant_works_at_once() 
     registries_of(&client)
         .register_runtime(books("granted-books"))
         .expect("register");
-    t.run(ignite_panel::register_runtime_permissions(
+    t.run(ignite_panel::register_runtime_permissions_in(
         &t.db,
         &registries_of(&client),
         "granted-books",
     ))
     .expect("register permissions");
-    t.run(ignite_panel::register_runtime_permissions(
+    t.run(ignite_panel::register_runtime_permissions_in(
         &t.db,
         &registries_of(&client),
         "granted-books",
@@ -410,7 +410,7 @@ fn permissions_are_not_created_for_a_slug_that_is_not_registered() {
     let t = test_db();
 
     let error = t
-        .run(ignite_panel::register_runtime_permissions(
+        .run(ignite_panel::register_runtime_permissions_in(
             &t.db,
             &registries_of(&client),
             "missing-books",

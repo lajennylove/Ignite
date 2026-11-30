@@ -385,7 +385,7 @@ fn the_action_needs_the_resources_update_or_delete_authorization() {
     registries_of(&client).register_policy(SLUG, NoLocked);
     let t = test_db();
     t.run(async {
-        ignite_panel::register_runtime_permissions(&t.db, &registries_of(&client), SLUG)
+        ignite_panel::register_runtime_permissions_in(&t.db, &registries_of(&client), SLUG)
             .await
             .expect("permissions");
         authz::create_role(&t.db, "ra-editors").await.expect("role");

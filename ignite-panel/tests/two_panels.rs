@@ -47,8 +47,8 @@ fn books(slug: &str) -> RuntimeResource {
 #[test]
 fn a_runtime_resource_is_served_only_by_the_panel_it_was_registered_on() {
     let _guard = reset();
-    let first = signed_in_with(|ignite| ignite);
-    let second = signed_in_with(|ignite| ignite);
+    let first = signed_in_with_registries(ignite_core::Registries::new(), |ignite| ignite);
+    let second = signed_in_with_registries(ignite_core::Registries::new(), |ignite| ignite);
 
     registries_of(&first)
         .register_runtime(books("only-first"))
@@ -69,8 +69,8 @@ fn a_runtime_resource_is_served_only_by_the_panel_it_was_registered_on() {
 #[test]
 fn the_same_slug_registers_on_both_panels_and_each_keeps_its_own() {
     let _guard = reset();
-    let first = signed_in_with(|ignite| ignite);
-    let second = signed_in_with(|ignite| ignite);
+    let first = signed_in_with_registries(ignite_core::Registries::new(), |ignite| ignite);
+    let second = signed_in_with_registries(ignite_core::Registries::new(), |ignite| ignite);
 
     registries_of(&first)
         .register_runtime(books("shared"))
@@ -99,8 +99,8 @@ fn the_same_slug_registers_on_both_panels_and_each_keeps_its_own() {
 #[test]
 fn a_slug_reserved_on_one_panel_is_free_on_the_other() {
     let _guard = reset();
-    let first = signed_in_with(|ignite| ignite);
-    let second = signed_in_with(|ignite| ignite);
+    let first = signed_in_with_registries(ignite_core::Registries::new(), |ignite| ignite);
+    let second = signed_in_with_registries(ignite_core::Registries::new(), |ignite| ignite);
 
     registries_of(&first)
         .reserve_slugs(&["reserved-here"])
@@ -120,8 +120,8 @@ fn a_slug_reserved_on_one_panel_is_free_on_the_other() {
 #[test]
 fn two_panels_serve_together_and_their_registries_are_distinct() {
     let _guard = reset();
-    let first = signed_in_with(|ignite| ignite);
-    let second = signed_in_with(|ignite| ignite);
+    let first = signed_in_with_registries(ignite_core::Registries::new(), |ignite| ignite);
+    let second = signed_in_with_registries(ignite_core::Registries::new(), |ignite| ignite);
 
     assert!(
         !registries_of(&first).same_app(&registries_of(&second)),
