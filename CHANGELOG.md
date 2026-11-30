@@ -4,11 +4,25 @@ All notable changes to Ignite are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.3] - 2026-11-29
+
+### Added
+- `ignite_core::Registries`, the set of runtime resources, reserved slugs, policies, the editor
+  script and the media library that an app uses. `Registries::new()` makes a separate set, and
+  `Registries::default_app()` is the shared set that the free functions and `Ignite::new()` use.
+  Two panels built with two `Registries::new()` sets keep their runtime resources apart, so tests
+  can run several panels in one process.
+- `Ignite::with_registries(registries)` builds a panel for an app's own `Registries`, and
+  `Ignite::registries()` returns the set an app is built with.
+- `ignite_panel::register_runtime_permissions_in(&db, &registries, slug)`, the
+  `register_runtime_permissions` for an app with its own `Registries`.
 
 ### Changed
-- **Breaking.** The runtime resources, the policies, the editor script and the media library are per app, not process-wide. `ignite_core::Registries` holds them: `Registries::new()` makes a separate set, and `Ignite::registries()` returns the set of an app while it is built. Two admin panels in one process no longer share their runtime resources, reserved slugs, policies or media library, so tests can run several panels together. The free functions are removed: `register_runtime`, `unregister_runtime`, `runtime_resource`, `runtime_resources`, `reserve_slugs`, `register_policy`, `unregister_policy`, `policy`, `register_media_library`, `media_library`, `register_editor` and `editor_script` are now methods of `Registries`. The panel manages the handle as Rocket state (`&State<Registries>`).
-- **Breaking.** `ignite_panel::register_runtime_permissions` takes the app's `&Registries` as its second argument: `register_runtime_permissions(&db, &registries, slug)`.
+- The free functions (`register_runtime`, `unregister_runtime`, `runtime_resource`,
+  `runtime_resources`, `reserve_slugs`, `register_policy`, `unregister_policy`, `policy`,
+  `register_media_library`, `media_library`, `register_editor` and `editor_script`) are unchanged
+  and act on the shared default registries, so code written for 0.7.1 keeps working. `Ignite::new()`
+  also keeps the shared default registries.
 
 ## [0.7.1] - 2026-11-28
 
