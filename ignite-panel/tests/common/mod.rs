@@ -491,14 +491,14 @@ fn builder_on(registries: Option<ignite_core::Registries>, mount: Option<&str>) 
         Some(registries) => Ignite::with_registries(registries),
         None => Ignite::new(),
     }
-        .storage_dir(storage_dir())
-        .resource::<Widgets>()
-        .profile_field(ignite_core::Field {
-            name: "job_title",
-            label: "Job title",
-            kind: ignite_core::FieldKind::Text,
-            required: false,
-        });
+    .storage_dir(storage_dir())
+    .resource::<Widgets>()
+    .profile_field(ignite_core::Field {
+        name: "job_title",
+        label: "Job title",
+        kind: ignite_core::FieldKind::Text,
+        required: false,
+    });
     if let Some(mount) = mount {
         ignite = ignite.mount(mount);
     }

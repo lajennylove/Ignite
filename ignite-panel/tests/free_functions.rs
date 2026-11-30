@@ -174,8 +174,11 @@ fn register_runtime_permissions_keeps_its_two_argument_form() {
     let t = test_db();
     ignite_core::register_runtime(books("compat-perms")).expect("register");
 
-    t.run(ignite_panel::register_runtime_permissions(&t.db, "compat-perms"))
-        .expect("a registered runtime resource gets its permission rows");
+    t.run(ignite_panel::register_runtime_permissions(
+        &t.db,
+        "compat-perms",
+    ))
+    .expect("a registered runtime resource gets its permission rows");
     assert!(
         t.run(ignite_panel::register_runtime_permissions(
             &t.db,
