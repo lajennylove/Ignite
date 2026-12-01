@@ -8,7 +8,7 @@ All notable changes to Ignite are listed here. The format follows
 
 ### Added
 - Repeater rules per record, as Filament's `addable(fn)`, `deletable(fn)` and `reorderable(fn)`
-  (https://filamentphp.com/docs/4.x/forms/fields/repeater, "Preventing repeater items from being
+  (https://filamentphp.com/docs/4.x/forms/repeater, "Preventing repeater items from being
   added, deleted or reordered"): `RepeaterSettings::addable_when`, `deletable_when` and
   `reorderable_when` take a rule that runs on the form's `FormContext` (the record and the signed-in
   user) and decides that button for each record. A rule replaces the flat `addable`, `deletable`
@@ -18,8 +18,8 @@ All notable changes to Ignite are listed here. The format follows
 
 ### Changed
 - The panel resolves the repeater settings for each form. It hides the add, delete and move
-  buttons that a rule turns off on that record, and it refuses the same operations on the server, so
-  a button the rule hides cannot be used by a crafted request.
+  buttons that a rule turns off on that record. The server does not apply the same add, delete or
+  move, so a crafted request cannot use a button the rule hides.
 
 ## [0.7.3] - 2026-11-29
 
