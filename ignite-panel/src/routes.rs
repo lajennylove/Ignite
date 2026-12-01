@@ -25,6 +25,7 @@ use rocket::{get, post, routes, FromForm, Route, State};
 use serde_json::Value;
 
 use ignite_core::structure::{structured_input, without_sub_fields};
+use ignite_core::Repeaters;
 
 use crate::authz::Action;
 
@@ -1568,13 +1569,21 @@ async fn new_form(
         registry,
         layout,
         &resource,
-        FormTarget::create(registry, &resource).with_disabled(disabled_fields(
-            &resource,
-            Operation::Create,
-            None,
-            &session,
-            &form,
-        )),
+        FormTarget::create(registry, &resource)
+            .with_disabled(disabled_fields(
+                &resource,
+                Operation::Create,
+                None,
+                &session,
+                &form,
+            ))
+            .with_repeaters(resolved_repeaters(
+                &resource,
+                Operation::Create,
+                None,
+                &session,
+                &form,
+            )),
         &form,
         &FieldErrors::new(),
         &choices,
@@ -1598,7 +1607,11 @@ async fn new_form_live(
     let resource = registry.find(slug).ok_or(Status::NotFound)?;
     let form = read_form(body).await?;
     check_csrf(cookies, &registry.secret, form.get("_token"))?;
-    let form = live_values(resource.fields(), None, &operated(&resource, &form));
+    let form = live_values(
+        resource.fields(),
+        None,
+        &operated(&resource, &form, Operation::Create, None, &session),
+    );
     let hidden = hidden_fields(&resource, Operation::Create, None, &session, &form);
     let choices = form_choices(db, &session, &resource, &form).await?;
     let layout = Layout::new(
@@ -1612,13 +1625,21 @@ async fn new_form_live(
         registry,
         layout,
         &resource,
-        FormTarget::create(registry, &resource).with_disabled(disabled_fields(
-            &resource,
-            Operation::Create,
-            None,
-            &session,
-            &form,
-        )),
+        FormTarget::create(registry, &resource)
+            .with_disabled(disabled_fields(
+                &resource,
+                Operation::Create,
+                None,
+                &session,
+                &form,
+            ))
+            .with_repeaters(resolved_repeaters(
+                &resource,
+                Operation::Create,
+                None,
+                &session,
+                &form,
+            )),
         &form,
         &FieldErrors::new(),
         &choices,
@@ -1723,13 +1744,21 @@ async fn create(
                     registry,
                     layout,
                     &resource,
-                    FormTarget::create(registry, &resource).with_disabled(disabled_fields(
-                        &resource,
-                        Operation::Create,
-                        None,
-                        &session,
-                        &form,
-                    )),
+                    FormTarget::create(registry, &resource)
+                        .with_disabled(disabled_fields(
+                            &resource,
+                            Operation::Create,
+                            None,
+                            &session,
+                            &form,
+                        ))
+                        .with_repeaters(resolved_repeaters(
+                            &resource,
+                            Operation::Create,
+                            None,
+                            &session,
+                            &form,
+                        )),
                     &form,
                     &errors,
                     &choices,
@@ -1786,6 +1815,13 @@ async fn edit_form(
                 &session,
                 &form,
             ))
+            .with_repeaters(resolved_repeaters(
+                &resource,
+                Operation::Edit,
+                Some(&record),
+                &session,
+                &form,
+            ))
             .with_slug_locks(slug_locks(&resource, &record, &session, &form)),
         &form,
         &FieldErrors::new(),
@@ -1816,7 +1852,7 @@ async fn edit_form_live(
     let form = live_values(
         resource.fields(),
         Some(&record),
-        &operated(&resource, &form),
+        &operated(&resource, &form, Operation::Edit, Some(&record), &session),
     );
     let hidden = hidden_fields(&resource, Operation::Edit, Some(&record), &session, &form);
     let choices = form_choices(db, &session, &resource, &form).await?;
@@ -1833,6 +1869,13 @@ async fn edit_form_live(
         &resource,
         FormTarget::edit(registry, &resource, id)
             .with_disabled(disabled_fields(
+                &resource,
+                Operation::Edit,
+                Some(&record),
+                &session,
+                &form,
+            ))
+            .with_repeaters(resolved_repeaters(
                 &resource,
                 Operation::Edit,
                 Some(&record),
@@ -1916,6 +1959,13 @@ async fn update(
                     &resource,
                     FormTarget::edit(registry, &resource, id)
                         .with_disabled(disabled_fields(
+                            &resource,
+                            Operation::Edit,
+                            Some(&record),
+                            &session,
+                            &form,
+                        ))
+                        .with_repeaters(resolved_repeaters(
                             &resource,
                             Operation::Edit,
                             Some(&record),
@@ -2241,17 +2291,41 @@ fn row_action_views(
 
 /// `form` with the values of its structured fields built from their sub-field inputs, and
 /// the add, delete or move button it was sent with (`_ignite_op`) applied, for a live form.
-fn operated(resource: &Arc<dyn Erased>, form: &FormInput) -> FormInput {
+fn operated(
+    resource: &Arc<dyn Erased>,
+    form: &FormInput,
+    operation: Operation,
+    record: Option<&Value>,
+    session: &AdminUser,
+) -> FormInput {
     let form = structured_input(resource.fields(), form);
     match form.get("_ignite_op") {
-        Some(operation) => ignite_core::structure::apply_operation(
+        Some(op) => ignite_core::structure::apply_operation(
             resource.fields(),
-            resource.repeaters(),
+            &resolved_repeaters(resource, operation, record, session, &form),
             &form,
-            operation,
+            op,
         ),
         None => form,
     }
+}
+
+/// The repeater settings of `resource` for the form of `operation` on `record` (none on
+/// create), with each per-record rule decided for the signed-in user and the values `form`.
+fn resolved_repeaters(
+    resource: &Arc<dyn Erased>,
+    operation: Operation,
+    record: Option<&Value>,
+    session: &AdminUser,
+    form: &FormInput,
+) -> Repeaters {
+    let context = FormContext::new(
+        operation,
+        record.and_then(Value::as_object),
+        session.acting_user(),
+        form,
+    );
+    resource.repeaters().resolved(&context)
 }
 
 /// Where a create or edit form posts, and its heading and button.
@@ -2268,6 +2342,9 @@ struct FormTarget {
     slug_locks: BTreeSet<String>,
     /// The fields shown disabled (`FieldConditions::disabled`).
     disabled: BTreeSet<String>,
+    /// The repeater settings resolved for the record (see [`resolved_repeaters`]); none means
+    /// the resource's own, unresolved settings.
+    repeaters: Option<Repeaters>,
 }
 
 impl FormTarget {
@@ -2283,6 +2360,7 @@ impl FormTarget {
             notice: None,
             slug_locks: BTreeSet::new(),
             disabled: BTreeSet::new(),
+            repeaters: None,
         }
     }
 
@@ -2299,6 +2377,7 @@ impl FormTarget {
             live_url: format!("{index_url}/{segment}/edit/live"),
             slug_locks: BTreeSet::new(),
             disabled: BTreeSet::new(),
+            repeaters: None,
         }
     }
 
@@ -2329,6 +2408,13 @@ impl FormTarget {
         self.slug_locks = locks;
         self
     }
+
+    /// The form with its repeaters resolved for the record: the buttons the `*_when` rules
+    /// hide are not shown.
+    fn with_repeaters(mut self, repeaters: Repeaters) -> Self {
+        self.repeaters = Some(repeaters);
+        self
+    }
 }
 
 /// Renders a create or edit form with `form`'s values and `errors`, without the fields of
@@ -2345,6 +2431,10 @@ fn form_view(
     hidden: &BTreeSet<String>,
 ) -> PropelView {
     let conditions = resource.conditions();
+    let repeaters = target
+        .repeaters
+        .clone()
+        .unwrap_or_else(|| resource.repeaters().clone());
     let mut fields = form_field_views(
         resource.fields(),
         conditions,
@@ -2360,7 +2450,7 @@ fn form_view(
         form,
         &StructureContext {
             conditions,
-            repeaters: resource.repeaters(),
+            repeaters: &repeaters,
             errors,
             choices,
             ops_url: &target.live_url,

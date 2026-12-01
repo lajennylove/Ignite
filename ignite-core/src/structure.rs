@@ -18,16 +18,25 @@
 //! path without the item keys.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use crate::condition::FormContext;
 use crate::form::FormInput;
-use crate::runtime_resource::{FieldDef, FieldKindDef};
+use crate::runtime_resource::{FieldDef, FieldKindDef, FormRule};
 
 /// The settings of a repeater or flexible content field, as Filament's `Repeater` and
 /// `Builder` methods. The default allows any number of rows, adds, deletes and moves rows,
 /// and labels each row by its number.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// As Filament's `addable(fn)`, `deletable(fn)` and `reorderable(fn)`, each of the three can
+/// instead be decided per record by a rule ([`addable_when`](Self::addable_when) and the
+/// others). The rule runs on the form's [`FormContext`] (the record and the signed-in user) and
+/// replaces the flat setting. [`Repeaters::resolved`] turns the rules into flat settings for
+/// one form.
+#[derive(Clone)]
 pub struct RepeaterSettings {
     min_items: Option<usize>,
     max_items: Option<usize>,
@@ -36,6 +45,9 @@ pub struct RepeaterSettings {
     addable: bool,
     deletable: bool,
     reorderable: bool,
+    addable_rule: Option<FormRule>,
+    deletable_rule: Option<FormRule>,
+    reorderable_rule: Option<FormRule>,
 }
 
 impl Default for RepeaterSettings {
@@ -48,7 +60,27 @@ impl Default for RepeaterSettings {
             addable: true,
             deletable: true,
             reorderable: true,
+            addable_rule: None,
+            deletable_rule: None,
+            reorderable_rule: None,
         }
+    }
+}
+
+impl fmt::Debug for RepeaterSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RepeaterSettings")
+            .field("min_items", &self.min_items)
+            .field("max_items", &self.max_items)
+            .field("item_label", &self.item_label)
+            .field("add_action_label", &self.add_action_label)
+            .field("addable", &self.addable)
+            .field("deletable", &self.deletable)
+            .field("reorderable", &self.reorderable)
+            .field("addable_rule", &self.addable_rule.is_some())
+            .field("deletable_rule", &self.deletable_rule.is_some())
+            .field("reorderable_rule", &self.reorderable_rule.is_some())
+            .finish()
     }
 }
 
@@ -106,6 +138,53 @@ impl RepeaterSettings {
         self
     }
 
+    /// Whether rows can be added for this record, as Filament's `addable(fn)`: `rule` runs on
+    /// the form's context and replaces [`addable`](Self::addable).
+    pub fn addable_when(
+        mut self,
+        rule: impl Fn(&FormContext<'_>) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.addable_rule = Some(Arc::new(rule));
+        self
+    }
+
+    /// Whether rows can be deleted for this record, as Filament's `deletable(fn)`: `rule` runs
+    /// on the form's context and replaces [`deletable`](Self::deletable).
+    pub fn deletable_when(
+        mut self,
+        rule: impl Fn(&FormContext<'_>) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.deletable_rule = Some(Arc::new(rule));
+        self
+    }
+
+    /// Whether rows can be moved up and down for this record, as Filament's `reorderable(fn)`:
+    /// `rule` runs on the form's context and replaces [`reorderable`](Self::reorderable).
+    pub fn reorderable_when(
+        mut self,
+        rule: impl Fn(&FormContext<'_>) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.reorderable_rule = Some(Arc::new(rule));
+        self
+    }
+
+    /// These settings for one form: each rule set with [`addable_when`](Self::addable_when),
+    /// [`deletable_when`](Self::deletable_when) or [`reorderable_when`](Self::reorderable_when)
+    /// decides its flag for `form`, and the flat setting stays where no rule is set.
+    pub fn resolved(&self, form: &FormContext<'_>) -> RepeaterSettings {
+        let mut settings = self.clone();
+        if let Some(rule) = &self.addable_rule {
+            settings.addable = rule(form);
+        }
+        if let Some(rule) = &self.deletable_rule {
+            settings.deletable = rule(form);
+        }
+        if let Some(rule) = &self.reorderable_rule {
+            settings.reorderable = rule(form);
+        }
+        settings
+    }
+
     /// The fewest rows, if set.
     pub fn get_min_items(&self) -> Option<usize> {
         self.min_items
@@ -144,7 +223,7 @@ impl RepeaterSettings {
 
 /// The settings of a form's repeaters and flexible content fields, by path (see the [module
 /// documentation](self)). A field with no settings has the default ones.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct Repeaters(BTreeMap<String, RepeaterSettings>);
 
 impl Repeaters {
@@ -162,6 +241,18 @@ impl Repeaters {
     /// The settings of the repeater at `path`, or the default ones.
     pub fn get(&self, path: &str) -> RepeaterSettings {
         self.0.get(path).cloned().unwrap_or_default()
+    }
+
+    /// These settings for one form, with each per-record rule decided on `form`'s context (see
+    /// [`RepeaterSettings::resolved`]). The panel passes the result to [`apply_operation`] and
+    /// to the form it renders, so a button the rule hides is also refused on the server.
+    pub fn resolved(&self, form: &FormContext<'_>) -> Repeaters {
+        Repeaters(
+            self.0
+                .iter()
+                .map(|(path, settings)| (path.clone(), settings.resolved(form)))
+                .collect(),
+        )
     }
 }
 
@@ -543,6 +634,9 @@ fn locate<'k, 'v>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::condition::Operation;
+    use crate::runtime_resource::Row;
+    use serde_json::json;
     use std::collections::HashMap;
 
     fn text(name: &str) -> FieldDef {
@@ -619,5 +713,51 @@ mod tests {
         let limited = Repeaters::new().repeater("members", RepeaterSettings::new().max_items(2));
         let full = apply_operation(&fields, &limited, &deleted, "add:members");
         assert_eq!(full.get("members"), deleted.get("members"));
+    }
+
+    #[test]
+    fn a_rule_decides_each_button_per_record() {
+        // Filament's `addable(fn)`, `deletable(fn)` and `reorderable(fn)`: the rule sees the
+        // record, and replaces the flat setting. Here a locked record keeps Delete only.
+        let fields = [members()];
+        let sent = form(&[("members", r#"[{"name":"A"},{"name":"B"}]"#)]);
+        let settings = RepeaterSettings::new()
+            .addable_when(|form| form.record().and_then(|r| r.get("locked")) != Some(&json!(true)))
+            .reorderable_when(|form| {
+                form.record().and_then(|r| r.get("locked")) != Some(&json!(true))
+            });
+        let repeaters = Repeaters::new().repeater("members", settings);
+        let user = crate::policy::ActingUser::new(1, "Ada", "ada@example.test");
+        let locked: Row = json!({"locked": true}).as_object().unwrap().clone();
+        let open: Row = json!({"locked": false}).as_object().unwrap().clone();
+
+        let on_locked = FormContext::new(Operation::Edit, Some(&locked), &user, &sent);
+        let resolved = repeaters.resolved(&on_locked);
+        let blocked = apply_operation(&fields, &resolved, &sent, "add:members");
+        assert_eq!(
+            blocked.get("members"),
+            sent.get("members"),
+            "no add on a locked record"
+        );
+        let blocked = apply_operation(&fields, &resolved, &sent, "down:members.0");
+        assert_eq!(
+            blocked.get("members"),
+            sent.get("members"),
+            "no move on a locked record"
+        );
+        let deleted = apply_operation(&fields, &resolved, &sent, "delete:members.1");
+        assert_eq!(
+            deleted.get("members"),
+            Some(r#"[{"name":"A"}]"#),
+            "delete stays"
+        );
+
+        let on_open = FormContext::new(Operation::Edit, Some(&open), &user, &sent);
+        let resolved = repeaters.resolved(&on_open);
+        let added = apply_operation(&fields, &resolved, &sent, "add:members");
+        assert_eq!(
+            added.get("members"),
+            Some(r#"[{"name":"A"},{"name":"B"},{}]"#)
+        );
     }
 }
